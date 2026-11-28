@@ -1,47 +1,6 @@
-/** @OnlyCurrentDoc */
-
-const CONTEST_DUP_CONFIG = 'contestDuplicateChecker.config';
-const CONTEST_DUP_HASH = 'contestDuplicateChecker.hash';
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
 const CONTEST_DUP_REVIEW = 'Duplicate Review';
-const CONTEST_DUP_HANDLER = 'refreshContestDuplicateChecker';
-
-function onOpen() {
-  addContestDuplicateCheckerMenu();
-}
-
-function addContestDuplicateCheckerMenu() {
-  SpreadsheetApp.getUi().createMenu('Duplicate Check')
-    .addItem('Set up', 'setupContestDuplicateChecker')
-    .addItem('Scan now', 'scanContestDuplicateCheckerNow')
-    .addToUi();
-}
-
-function setupContestDuplicateChecker() {
-  const workbook = SpreadsheetApp.getActiveSpreadsheet();
-  const properties = PropertiesService.getDocumentProperties();
-  const current = JSON.parse(properties.getProperty(CONTEST_DUP_CONFIG) || 'null');
-  const ui = SpreadsheetApp.getUi();
-  const answer = ui.prompt('Set up duplicate checking',
-    'Enter tabs and bounded song ranges as JSON, for example {"Contest Music":["A6:D13"]}.' +
-    (current ? '\nLeave blank to reuse the saved ranges.' : ''), ui.ButtonSet.OK_CANCEL);
-  if (answer.getSelectedButton() !== ui.Button.OK) return;
-  const input = answer.getResponseText().trim();
-  const config = input ? contestDuplicateConfig(workbook, JSON.parse(input)) : current;
-  if (!config) throw new Error('Enter at least one song range.');
-  withContestDuplicateLock(() => {
-    // Persist the new configuration only after its initial scan succeeds.
-    properties.deleteProperty(CONTEST_DUP_HASH);
-    publishContestDuplicates(workbook, properties, config);
-    properties.setProperty(CONTEST_DUP_CONFIG, JSON.stringify(config));
-    const timers = ScriptApp.getProjectTriggers()
-      .filter(trigger => trigger.getHandlerFunction() === CONTEST_DUP_HANDLER &&
-        trigger.getEventType() === ScriptApp.EventType.CLOCK);
-    if (!timers.length) ScriptApp.newTrigger(CONTEST_DUP_HANDLER).timeBased().everyMinutes(1).create();
-    timers.slice(1).forEach(trigger => ScriptApp.deleteTrigger(trigger));
-  }, true);
-  workbook.toast('Duplicate checking is enabled.');
-}
+const CONTEST_DUP_OUTPUT_VERSION = 1;
 
 function contestDuplicateConfig(workbook, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length) {
@@ -64,41 +23,7 @@ function contestDuplicateConfig(workbook, input) {
   });
 }
 
-function scanContestDuplicateCheckerNow() {
-  withContestDuplicateLock(() => runContestDuplicateChecker(true), true);
-  SpreadsheetApp.getActiveSpreadsheet().toast('Duplicate scan complete.');
-}
-
-function refreshContestDuplicateChecker() {
-  withContestDuplicateLock(() => runContestDuplicateChecker(false), false);
-}
-
-function withContestDuplicateLock(work, interactive) {
-  const lock = LockService.getDocumentLock();
-  if (!lock.tryLock(interactive ? 5000 : 0)) {
-    if (interactive) throw new Error('A duplicate scan is already running. Try again shortly.');
-    return;
-  }
-  try {
-    work();
-    SpreadsheetApp.flush();
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function runContestDuplicateChecker(force) {
-  const properties = PropertiesService.getDocumentProperties();
-  const config = JSON.parse(properties.getProperty(CONTEST_DUP_CONFIG) || 'null');
-  if (!config) {
-    if (force) throw new Error('Run Duplicate Check → Set up first.');
-    return;
-  }
-  if (force) properties.deleteProperty(CONTEST_DUP_HASH);
-  publishContestDuplicates(SpreadsheetApp.getActiveSpreadsheet(), properties, config);
-}
-
-function publishContestDuplicates(workbook, properties, config) {
+function publishContestDuplicates(workbook, properties, config, expires) {
   const sheets = new Map(workbook.getSheets().map(sheet => [sheet.getSheetId(), sheet]));
   const entries = new Map();
   for (const {sheetId, addresses} of config) {
@@ -118,16 +43,18 @@ function publishContestDuplicates(workbook, properties, config) {
     }
   }
   const songs = [...entries.values()];
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([config, songs]));
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([CONTEST_DUP_OUTPUT_VERSION, expires, config, songs]));
   const hash = Utilities.base64Encode(digest);
-  if (hash === properties.getProperty(CONTEST_DUP_HASH)) return;
+  const hashKey = 'scan:' + workbook.getId();
+  if (hash === properties.getProperty(hashKey)) return;
 
   const matches = findContestMatches(songs);
   const review = getContestDuplicateReview(workbook);
   writeContestDuplicateReview(workbook, review, matches);
+  writeContestDuplicateStatus(review, expires, false);
   updateContestDuplicateHighlights(sheets, matches);
   SpreadsheetApp.flush();
-  properties.setProperty(CONTEST_DUP_HASH, hash);
+  properties.setProperty(hashKey, hash);
 }
 
 function contestColumnLabel(column) {
@@ -154,6 +81,11 @@ function getContestDuplicateReview(workbook) {
   review.setColumnWidth(1, 160);
   review.setColumnWidths(2, 2, 420);
   return review;
+}
+
+function writeContestDuplicateStatus(review, expires, expired) {
+  review.getRange('D1').setValue(
+    (expired ? 'Scanning expired on ' : 'Scanning until ') + expires + ' (UTC)');
 }
 
 function writeContestDuplicateReview(workbook, review, matches) {

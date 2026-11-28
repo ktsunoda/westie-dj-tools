@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const context = vm.createContext({});
-for (const file of ['Matching.gs', 'Checker.gs']) {
+for (const file of ['Matching.gs', 'Checker.gs', 'Registry.gs']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context, {filename: file});
 }
 
@@ -83,4 +83,46 @@ test('clearing matches removes owned rules while keeping unrelated formatting', 
   assert.deepEqual(rules, [owned, unrelated]);
   context.updateContestDuplicateHighlights(sheets, []);
   assert.deepEqual(rules, [unrelated]);
+});
+
+test('expiration uses two UTC calendar months and clamps short months', () => {
+  assert.equal(context.contestDuplicateExpiry(new Date('2026-12-31T16:00:00Z')), '2027-02-28');
+  assert.equal(context.contestDuplicateExpiry(new Date('2027-12-31T16:00:00Z')), '2028-02-29');
+  assert.equal(context.contestDuplicateRegistrationDate('2027-02-29'), false);
+});
+
+test('expiration marks the review once and preserves the deadline until explicitly extended', () => {
+  const id = 'example-spreadsheet-id';
+  const key = 'registration:' + id;
+  const saved = new Map();
+  const properties = {
+    getProperty: name => saved.get(name),
+    setProperty: (name, value) => saved.set(name, value),
+    deleteProperty: name => saved.delete(name),
+  };
+  const dates = [];
+  const statuses = [];
+  let opens = 0;
+  context.SpreadsheetApp = {
+    openById: () => { opens++; return {}; },
+    flush() {},
+  };
+  context.contestDuplicateConfig = () => [];
+  context.publishContestDuplicates = (workbook, props, config, expires) => dates.push(expires);
+  context.getContestDuplicateReview = () => ({});
+  context.writeContestDuplicateStatus = (review, expires, expired) => statuses.push({expires, expired});
+  const scan = (day, extension = '') =>
+    context.scanRegisteredContestWorkbook(id, '{}', extension, properties, new Date(day), day);
+
+  scan('2026-11-28');
+  scan('2026-12-15');
+  assert.deepEqual(dates, ['2027-01-28', '2027-01-28']);
+  scan('2027-01-28');
+  scan('2027-01-29');
+  assert.deepEqual(statuses, [{expires: '2027-01-28', expired: true}]);
+  assert.equal(opens, 3);
+  assert.deepEqual(JSON.parse(saved.get(key)), {expires: '2027-01-28', expired: true});
+  scan('2027-01-30', '2027-02-02');
+  assert.equal(dates.at(-1), '2027-02-02');
+  assert.deepEqual(JSON.parse(saved.get(key)), {expires: '2027-02-02', expired: false});
 });
