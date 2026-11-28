@@ -17,6 +17,10 @@ One Google-hosted Apps Script project scans the song ranges registered in a priv
 
 An existing workbook-bound checker must have its old timer stopped before registering the workbook here. If it never completed authorization and setup, it has no timer to stop. The shared checker can use an existing review tab created by the older checker.
 
+## Track scans in the registry
+
+**Scan Status** is maintained by the checker. It shows the registration row, workbook ID, active or expired state, effective expiration, last successful scan, and the current error if a scan failed. The timestamp updates even when a scan finds unchanged song entries. Failed and expired registrations retain their last success timestamp. After fixing a registration, use **Duplicate Check → Scan now** to refresh its status. Execution logs are available in Apps Script for failures affecting the registry itself.
+
 ## Expiration
 
 Scanning expires at midnight UTC on the date two calendar months after the first successful scan. Dates that exceed the target month's length use that month's last day. Updating the registration or resaving code preserves the expiry.

@@ -126,3 +126,32 @@ test('expiration marks the review once and preserves the deadline until explicit
   assert.equal(dates.at(-1), '2027-02-02');
   assert.deepEqual(JSON.parse(saved.get(key)), {expires: '2027-02-02', expired: false});
 });
+
+test('status keeps the last successful scan on failure and expiry and clears recovered errors', () => {
+  const first = 'example-spreadsheet-id';
+  const second = 'another-spreadsheet-id';
+  const earlier = '2027-01-20T03:00:00.000Z';
+  const now = new Date('2027-01-21T03:00:00Z');
+  const rows = [[first, '{}', ''], [second, '{}', '']];
+  const expiry = '2027-01-21';
+  const previous = [
+    ['2', first, 'Active', expiry, earlier, ''],
+    ['3', second, 'Error', expiry, earlier, 'Error: Temporary failure'],
+  ];
+  const properties = {getProperty: () => JSON.stringify({expires: expiry})};
+  context.console = {error() {}};
+  context.scanRegisteredContestWorkbook = id => {
+    if (id === first) throw new Error('Workbook access denied');
+    return {expires: expiry, expired: true};
+  };
+  const failed = context.scanContestDuplicateRegistry(rows, 'registry', properties, now, previous);
+  assert.equal(failed.failures, 1);
+  assert.deepEqual(Array.from(failed.results, row => Array.from(row)), [
+    ['2', first, 'Error', expiry, earlier, 'Error: Workbook access denied'],
+    ['3', second, 'Expired', expiry, earlier, ''],
+  ]);
+  context.scanRegisteredContestWorkbook = () => ({expires: '2027-02-10', expired: false});
+  const recovered = context.scanContestDuplicateRegistry([rows[0]], 'registry', properties, now, failed.results);
+  assert.equal(recovered.failures, 0);
+  assert.deepEqual(Array.from(recovered.results[0]), ['2', first, 'Active', '2027-02-10', now.toISOString(), '']);
+});

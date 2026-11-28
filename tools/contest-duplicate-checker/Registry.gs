@@ -1,4 +1,8 @@
 const CONTEST_DUP_REGISTRY = 'Registered Workbooks';
+const CONTEST_DUP_STATUS = 'Scan Status';
+const CONTEST_DUP_STATUS_HEADERS = [
+  'Registry row', 'Workbook ID', 'Status', 'Expires (UTC)', 'Last successful scan (UTC)', 'Error'
+];
 const CONTEST_DUP_REGISTRY_ID = 'registrySpreadsheetId';
 const CONTEST_DUP_HANDLER = 'refreshContestDuplicateChecker';
 const CONTEST_DUP_REGISTRY_HEADERS = ['Workbook URL or ID', 'Song ranges (JSON)', 'Extend until (YYYY-MM-DD UTC)'];
@@ -71,35 +75,76 @@ function refreshContestDuplicateChecker() {
     const properties = PropertiesService.getScriptProperties();
     const registryId = properties.getProperty(CONTEST_DUP_REGISTRY_ID);
     if (!registryId) throw new Error('Run Enable shared timer in the registry workbook.');
-    const registry = SpreadsheetApp.openById(registryId).getSheetByName(CONTEST_DUP_REGISTRY);
+    const workbook = SpreadsheetApp.openById(registryId);
+    const registry = workbook.getSheetByName(CONTEST_DUP_REGISTRY);
     validateContestDuplicateRegistry(registry);
     const count = registry.getLastRow() - 1;
-    if (!count) return;
-    scanContestDuplicateRegistry(registry.getRange(2, 1, count, 3).getDisplayValues(),
-      registryId, properties, new Date());
+    const rows = count ? registry.getRange(2, 1, count, 3).getDisplayValues() : [];
+    const status = getContestScanStatus(workbook);
+    const oldCount = status.getLastRow() - 1;
+    const previous = oldCount ? status.getRange(2, 1, oldCount, 6).getDisplayValues() : [];
+    const {results, failures} = scanContestDuplicateRegistry(rows, registryId, properties, new Date(), previous);
+    if (JSON.stringify(results) !== JSON.stringify(previous)) {
+      const capacity = status.getMaxRows() - 1;
+      if (results.length > capacity) status.insertRowsAfter(capacity + 1, results.length - capacity);
+      if (results.length) status.getRange(2, 1, results.length, 6).setValues(results);
+      if (oldCount > results.length) {
+        status.getRange(results.length + 2, 1, oldCount - results.length, 6).clearContent();
+      }
+      SpreadsheetApp.flush();
+    }
+    if (failures) throw new Error(failures + ' registry row(s) failed. See Scan Status and execution logs.');
   } finally {
     lock.releaseLock();
   }
 }
 
-function scanContestDuplicateRegistry(rows, registryId, properties, now) {
-  const today = now.toISOString().slice(0, 10);
+function getContestScanStatus(workbook) {
+  let sheet = workbook.getSheetByName(CONTEST_DUP_STATUS);
+  if (!sheet) {
+    sheet = workbook.insertSheet(CONTEST_DUP_STATUS);
+    sheet.getRange('A:F').setNumberFormat('@');
+    sheet.getRange(1, 1, 1, 6).setValues([CONTEST_DUP_STATUS_HEADERS]);
+    sheet.setFrozenRows(1);
+    sheet.setColumnWidth(2, 300);
+    sheet.setColumnWidths(4, 2, 195);
+    sheet.setColumnWidth(6, 420);
+  }
+  const headers = sheet.getRange(1, 1, 1, 6).getDisplayValues()[0];
+  if (CONTEST_DUP_STATUS_HEADERS.some((header, i) => header !== headers[i])) {
+    throw new Error('An unrelated tab is named Scan Status. Rename it before scanning.');
+  }
+  return sheet;
+}
+
+function scanContestDuplicateRegistry(rows, registryId, properties, now, previous) {
+  const timestamp = now.toISOString();
+  const today = timestamp.slice(0, 10);
+  const lastSuccess = new Map(previous.filter(row => row[1] && row[4]).map(row => [row[1], row[4]]));
   const seen = new Set();
+  const results = [];
   let failures = 0;
   rows.forEach(([url, ranges, extension], index) => {
     if (!url.trim() && !ranges.trim() && !extension.trim()) return;
+    const row = String(index + 2);
+    let id = '';
     try {
-      const workbookId = contestDuplicateWorkbookId(url.trim());
-      if (workbookId === registryId) throw new Error('The registry cannot scan itself.');
-      if (seen.has(workbookId)) throw new Error('Workbook is already registered above.');
-      seen.add(workbookId);
-      scanRegisteredContestWorkbook(workbookId, ranges, extension.trim(), properties, now, today);
+      id = contestDuplicateWorkbookId(url.trim());
+      if (id === registryId) throw new Error('The registry cannot scan itself.');
+      if (seen.has(id)) throw new Error('Workbook is already registered above.');
+      seen.add(id);
+      const {expires, expired} = scanRegisteredContestWorkbook(id, ranges, extension.trim(), properties, now, today);
+      if (!expired) lastSuccess.set(id, timestamp);
+      results.push([row, id, expired ? 'Expired' : 'Active', expires, lastSuccess.get(id) || '', '']);
     } catch (error) {
       failures++;
-      console.error('Registry row ' + (index + 2) + ': ' + error.message);
+      const saved = id && properties.getProperty('registration:' + id);
+      const expires = saved ? JSON.parse(saved).expires : '';
+      console.error('Registry row ' + row + ': ' + error.message);
+      results.push([row, id, 'Error', expires, lastSuccess.get(id) || '', 'Error: ' + error.message]);
     }
   });
-  if (failures) throw new Error(failures + ' registry row(s) failed. See execution logs.');
+  return {results, failures};
 }
 
 function scanRegisteredContestWorkbook(id, ranges, extension, properties, now, today) {
@@ -117,7 +162,7 @@ function scanRegisteredContestWorkbook(id, ranges, extension, properties, now, t
       SpreadsheetApp.flush();
       properties.setProperty(stateKey, JSON.stringify({expires, expired: true}));
     }
-    return;
+    return {expires, expired: true};
   }
 
   const workbook = SpreadsheetApp.openById(id);
@@ -128,4 +173,5 @@ function scanRegisteredContestWorkbook(id, ranges, extension, properties, now, t
   if (!state || state.expires !== expires || state.expired) {
     properties.setProperty(stateKey, JSON.stringify({expires, expired: false}));
   }
+  return {expires, expired: false};
 }
