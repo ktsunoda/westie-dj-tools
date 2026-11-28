@@ -5,10 +5,16 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
+from functools import partial
 from urllib.parse import quote
 
 from shared.spotify import TrackOverrides, find_track
-from shared.spotify.client import playlist_item_batches, refresh_access_token, request_spotify
+from shared.spotify.client import (
+    append_playlist_items,
+    playlist_item_batches,
+    refresh_access_token,
+    request_spotify,
+)
 
 DIVISIONS = {
     "Newcomer": ("newcomer",),
@@ -169,9 +175,9 @@ class Spotify:
         return find_track(api, artist, search_title, "", duration_ms=duration_ms)
 
     def add(self, playlist, tracks):
+        api = partial(self.request, operation="Spotify playlist append")
         for batch in playlist_item_batches(tracks):
-            self.request("POST", f"playlists/{playlist}/items", "Spotify playlist append",
-                         json={"uris": batch})
+            append_playlist_items(api, playlist, batch)
 
 
 def read_counters(state_rows):
