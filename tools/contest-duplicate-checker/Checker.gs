@@ -1,6 +1,7 @@
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
 const CONTEST_DUP_REVIEW = 'Duplicate Review';
-const CONTEST_DUP_OUTPUT_VERSION = 2;
+const CONTEST_DUP_IGNORED = 'Ignored Matches';
+const CONTEST_DUP_OUTPUT_VERSION = 3;
 
 function contestDuplicateConfig(workbook, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length) {
@@ -8,7 +9,7 @@ function contestDuplicateConfig(workbook, input) {
   }
   return Object.entries(input).map(([name, addresses]) => {
     const sheet = workbook.getSheetByName(name);
-    if (!sheet || name === CONTEST_DUP_REVIEW || !Array.isArray(addresses) || !addresses.length) {
+    if (!sheet || [CONTEST_DUP_REVIEW, CONTEST_DUP_IGNORED].includes(name) || !Array.isArray(addresses) || !addresses.length) {
       throw new Error('Choose an existing song tab and at least one range: ' + name);
     }
     return {
@@ -28,7 +29,7 @@ function publishContestDuplicates(workbook, properties, config, expires) {
   const entries = new Map();
   for (const {sheetId, addresses} of config) {
     const sheet = sheets.get(sheetId);
-    if (!sheet || sheet.getName() === CONTEST_DUP_REVIEW) {
+    if (!sheet || [CONTEST_DUP_REVIEW, CONTEST_DUP_IGNORED].includes(sheet.getName())) {
       throw new Error('A configured song tab was removed or reserved. Run setup again.');
     }
     for (const address of addresses) {
@@ -43,18 +44,54 @@ function publishContestDuplicates(workbook, properties, config, expires) {
     }
   }
   const songs = [...entries.values()];
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([CONTEST_DUP_OUTPUT_VERSION, expires, config, songs]));
-  const hash = Utilities.base64Encode(digest);
-  const hashKey = 'scan:' + workbook.getId();
-  if (hash === properties.getProperty(hashKey)) return;
-
-  const matches = findContestMatches(songs);
   const review = getContestDuplicateReview(workbook);
-  writeContestDuplicateReview(workbook, review, matches);
-  writeContestDuplicateStatus(review, expires, false);
-  updateContestDuplicateHighlights(sheets, matches);
+  const ignored = getContestDuplicateReview(workbook, CONTEST_DUP_IGNORED);
+  const ignoredKeys = new Set(readContestPairDecisions(ignored, false));
+  for (const key of readContestPairDecisions(review, true)) ignoredKeys.add(key);
+
+  const hashKey = 'scan:' + workbook.getId();
+  const getHash = keys => Utilities.base64Encode(Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    JSON.stringify([CONTEST_DUP_OUTPUT_VERSION, expires, config, songs, [...keys].sort()])
+  ));
+  const previousHash = properties.getProperty(hashKey);
+  let hash = getHash(ignoredKeys);
+  if (hash !== previousHash) {
+    const matches = findContestMatches(songs);
+    const {visible, dismissed} = partitionContestPairs(matches, ignoredKeys);
+    writeContestDuplicateReview(workbook, ignored, dismissed, true);
+    writeContestDuplicateReview(workbook, review, visible, false);
+    writeContestDuplicateStatus(review, expires, false);
+    updateContestDuplicateHighlights(sheets, visible);
+    hash = getHash(dismissed.map(contestPairKey));
+  }
+
+  review.getRange('E1:F1').setValues([['Last successful scan (UTC)', new Date().toISOString()]]);
   SpreadsheetApp.flush();
-  properties.setProperty(hashKey, hash);
+  if (hash !== previousHash) properties.setProperty(hashKey, hash);
+}
+
+function contestPairKey([first, second]) {
+  const identity = entry => JSON.stringify([entry.sheetId, entry.cell, entry.text]);
+  return JSON.stringify([identity(first), identity(second)].sort());
+}
+
+function partitionContestPairs(matches, ignoredKeys) {
+  const visible = [];
+  const dismissed = [];
+  for (const match of matches) {
+    (ignoredKeys.has(contestPairKey(match)) ? dismissed : visible).push(match);
+  }
+  return {visible, dismissed};
+}
+
+function readContestPairDecisions(sheet, checked) {
+  const count = sheet.getLastRow() - 2;
+  if (count <= 0) return [];
+  const controls = sheet.getRange(3, 4, count);
+  const notes = controls.getNotes();
+  return controls.getValues().flatMap(([value], index) =>
+    value === checked && notes[index][0] ? [notes[index][0]] : []);
 }
 
 function contestColumnLabel(column) {
@@ -67,15 +104,15 @@ function contestColumnLabel(column) {
   return label;
 }
 
-function getContestDuplicateReview(workbook) {
-  const existing = workbook.getSheetByName(CONTEST_DUP_REVIEW);
+function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
+  const existing = workbook.getSheetByName(name);
   if (existing) {
     if (!existing.getDeveloperMetadata().some(metadata => metadata.getKey() === CONTEST_DUP_MARKER)) {
-      throw new Error('A tab named Duplicate Review already exists. Rename it before setup.');
+      throw new Error('A tab named ' + name + ' already exists. Rename it before setup.');
     }
     return existing;
   }
-  const review = workbook.insertSheet(CONTEST_DUP_REVIEW);
+  const review = workbook.insertSheet(name);
   review.addDeveloperMetadata(CONTEST_DUP_MARKER);
   review.setFrozenRows(2);
   review.setColumnWidth(1, 160);
@@ -88,7 +125,7 @@ function writeContestDuplicateStatus(review, expires, expired) {
     (expired ? 'Scanning expired on ' : 'Scanning until ') + expires + ' (UTC)');
 }
 
-function writeContestDuplicateReview(workbook, review, matches) {
+function writeContestDuplicateReview(workbook, review, matches, ignored) {
   const plain = text => SpreadsheetApp.newRichTextValue().setText(text).build();
   const linked = entry => {
     const location = entry.name + '!' + entry.cell;
@@ -99,16 +136,26 @@ function writeContestDuplicateReview(workbook, review, matches) {
       .build();
   };
   const rows = [
-    [plain('Duplicate Review'), plain('Results refreshed'), plain(new Date().toISOString())],
+    [plain(ignored ? CONTEST_DUP_IGNORED : CONTEST_DUP_REVIEW),
+      plain('Results last changed (UTC)'), plain(new Date().toISOString())],
     [plain('Match'), plain('First use'), plain('Other use')],
     ...matches.map(([first, other, label]) => [plain(label), linked(first), linked(other)])
   ];
-  if (!matches.length) rows.push([plain('No matches'), plain(''), plain('')]);
+  if (!matches.length) rows.push([plain(ignored ? 'No ignored matches' : 'No matches'), plain(''), plain('')]);
   const oldRows = review.getLastRow();
   const capacity = review.getMaxRows();
   if (rows.length > capacity) review.insertRowsAfter(capacity, rows.length - capacity);
   review.getRange(1, 1, rows.length, 3).setRichTextValues(rows);
-  review.getRange(2, 1, 1, 3).setFontWeight('bold');
+  review.getRange('D2').setValue(ignored ? 'Restore pair' : 'Ignore pair');
+  review.getRange(2, 1, 1, 4).setFontWeight('bold');
+  review.setColumnWidth(4, 210);
+  if (!ignored) review.setColumnWidths(5, 2, 180);
+  const controls = review.getRange(3, 4, Math.max(1, matches.length, oldRows - 2));
+  controls.clearContent().clearDataValidations().clearNote();
+  if (matches.length) {
+    review.getRange(3, 4, matches.length).insertCheckboxes()
+      .setNotes(matches.map(match => [contestPairKey(match)]));
+  }
   review.getRange(3, 1, rows.length - 2, 3).setWrap(true).setVerticalAlignment('top');
   SpreadsheetApp.flush();
   review.autoResizeRows(3, rows.length - 2);

@@ -155,3 +155,29 @@ test('status keeps the last successful scan on failure and expiry and clears rec
   assert.equal(recovered.failures, 0);
   assert.deepEqual(Array.from(recovered.results[0]), ['2', first, 'Active', '2027-02-10', now.toISOString(), '']);
 });
+
+test('ignoring one pair preserves other matches and an edited entry invalidates its dismissal', () => {
+  const song = 'Whisper - Able Heart';
+  const a = {sheetId: 1, cell: 'A6', text: song};
+  const b = {sheetId: 1, cell: 'B6', text: song};
+  const c = {sheetId: 1, cell: 'C6', text: song};
+  const dismissedPair = [a, b, 'Likely duplicate'];
+  const anotherPair = [a, c, 'Likely duplicate'];
+  const ignored = new Set([context.contestPairKey(dismissedPair)]);
+
+  assert.equal(context.contestPairKey([b, a]), context.contestPairKey(dismissedPair));
+  const partition = context.partitionContestPairs([dismissedPair, anotherPair], ignored);
+  assert.deepEqual(Array.from(partition.visible), [anotherPair]);
+  assert.deepEqual(Array.from(partition.dismissed), [dismissedPair]);
+  const edited = [a, {...b, text: '100 - ' + song}, 'Likely duplicate'];
+  assert.deepEqual(Array.from(context.partitionContestPairs([edited], ignored).visible), [edited]);
+});
+
+test('review selects checked pairs and ignored matches retain only unchecked restores', () => {
+  const sheet = {
+    getLastRow: () => 5,
+    getRange: () => ({getNotes: () => [['a'], ['b'], ['']], getValues: () => [[true], [false], [true]]}),
+  };
+  assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, true)), ['a']);
+  assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false)), ['b']);
+});
