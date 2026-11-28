@@ -42,6 +42,29 @@ test('links a bulk-pasted repeated group to the first use and clears removed rep
   assert.deepEqual(matches(song), []);
 });
 
+test('crossing out a song excludes it from matches until the formatting is removed', () => {
+  const song = 'Whisper - Able Heart';
+  const fontLines = [['none', 'underline']];
+  const range = {
+    getRow: () => 6,
+    getColumn: () => 2,
+    getDisplayValues: () => [[song, song]],
+    getFontLines: () => fontLines,
+  };
+  const sheets = new Map([[1, {
+    getName: () => 'Contest Music',
+    getRange: () => range,
+  }]]);
+  const scan = () => context.findContestMatches(
+    context.collectContestSongs(sheets, [{sheetId: 1, addresses: ['B6:C6']}])
+  );
+  assert.equal(scan().length, 1);
+  fontLines[0][0] = 'line-through';
+  assert.equal(scan().length, 0);
+  fontLines[0][0] = 'none';
+  assert.equal(scan().length, 1);
+});
+
 test('accepts bounded song ranges and rejects unbounded ranges', () => {
   const workbook = {
     getSheetByName: name => name === 'Contest Music' ? {

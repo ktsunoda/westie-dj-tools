@@ -36,8 +36,7 @@ function contestDuplicateConfig(workbook, input) {
   });
 }
 
-function publishContestDuplicates(workbook, properties, config, expires) {
-  const sheets = new Map(workbook.getSheets().map(sheet => [sheet.getSheetId(), sheet]));
+function collectContestSongs(sheets, config) {
   const entries = new Map();
   for (const {sheetId, addresses} of config) {
     const sheet = sheets.get(sheetId);
@@ -48,14 +47,20 @@ function publishContestDuplicates(workbook, properties, config, expires) {
       const range = sheet.getRange(address);
       const firstRow = range.getRow();
       const firstColumn = range.getColumn();
+      const fontLines = range.getFontLines();
       range.getDisplayValues().forEach((row, index) => row.forEach((text, offset) => {
-        if (!text.trim()) return;
+        if (!text.trim() || fontLines[index][offset] === 'line-through') return;
         const cell = contestColumnLabel(firstColumn + offset) + (firstRow + index);
         entries.set(sheetId + ':' + cell, {sheetId, name: sheet.getName(), cell, text});
       }));
     }
   }
-  const songs = [...entries.values()];
+  return [...entries.values()];
+}
+
+function publishContestDuplicates(workbook, properties, config, expires) {
+  const sheets = new Map(workbook.getSheets().map(sheet => [sheet.getSheetId(), sheet]));
+  const songs = collectContestSongs(sheets, config);
   const review = getContestDuplicateReview(workbook);
   const ignored = getContestDuplicateReview(workbook, CONTEST_DUP_IGNORED);
   const ignoredDataRow = ignored.getRange('A1').getDisplayValue() === 'Match' ? 2 : 3;
