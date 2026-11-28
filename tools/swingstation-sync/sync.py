@@ -4,23 +4,33 @@ import argparse
 import logging
 import os
 import re
+import sys
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote
 
 import google.auth
 import requests
 from google.auth.transport.requests import AuthorizedSession
 
+if __name__ == "__main__":
+    # Direct script invocations put the tool directory on the import path.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from shared.google_sheets import batch_update_raw_values
+
 WORKBOOK_NAME = "SwingStation Sync"
 TAB_NAME = "Spotify Playlists"
 TAB = f"'{TAB_NAME}'"
 HEADERS = ["Spotify Playlist ID", "Name", "Spotify URL", "Visibility", "Status", "Reason"]
 PAUSED, APPROVED, DONE, WARNING, ERROR, IGNORED = "⏸️", "▶️", "✅", "⚠️", "❌", "🚫"
+BACKLOG = "🤔"
 COLUMN_WIDTHS = (205, 285, 105, 80, 72, 420)
 VIEWS = (
-    ("Needs Action", (PAUSED, WARNING, ERROR), "No playlists need action"),
-    ("Pending", (APPROVED, WARNING), "No pending playlists"),
+    ("Needs Action", (PAUSED, WARNING, ERROR), "Nothing needs action"),
+    ("Pending", (APPROVED, WARNING), "Nothing is pending"),
+    ("Backlog", (BACKLOG,), "Nothing in the backlog"),
     ("On SwingStation", (DONE,), "Nothing on SwingStation yet"),
 )
 EVENT_MISSING = "Event not found: "
@@ -121,23 +131,24 @@ def workbook_setup_requests(sheet_id):
             },
             "fields": "title,gridProperties.frozenRowCount",
         }},
-        {"addFilterView": {"filter": {
-            "title": "Needs Action",
+    ]
+    for name, statuses, _ in VIEWS:
+        if name not in {"Needs Action", "Backlog"}:
+            continue
+        conditions = ",".join(f'INDEX($E:$E,ROW())="{status}"' for status in statuses)
+        formula = f"=OR({conditions})" if len(statuses) > 1 else f"={conditions}"
+        requests.append({"addFilterView": {"filter": {
+            "title": name,
             "range": {"sheetId": sheet_id, "startRowIndex": 0, "startColumnIndex": 0,
                       "endColumnIndex": len(HEADERS)},
             "filterSpecs": [{
                 "columnIndex": HEADERS.index("Status"),
                 "filterCriteria": {"condition": {
                     "type": "CUSTOM_FORMULA",
-                    "values": [{"userEnteredValue": (
-                        '=OR(' + ','.join(
-                            f'INDEX($E:$E,ROW())="{status}"' for status in VIEWS[0][1]
-                        ) + ')'
-                    )}],
+                    "values": [{"userEnteredValue": formula}],
                 }},
             }],
-        }}},
-    ]
+        }}})
     tabs = [(sheet_id, None)]
     view_ids = (candidate for candidate in range(len(VIEWS) + 1) if candidate != sheet_id)
     for name, statuses, empty_message in VIEWS:
@@ -190,7 +201,7 @@ def workbook_setup_requests(sheet_id):
                 "rule": {
                     "condition": {"type": "ONE_OF_LIST", "values": [
                         {"userEnteredValue": status}
-                        for status in (PAUSED, APPROVED, WARNING, ERROR, IGNORED, DONE)
+                        for status in (PAUSED, APPROVED, WARNING, ERROR, BACKLOG, IGNORED, DONE)
                     ]},
                     "strict": True,
                     "showCustomUi": True,
@@ -261,10 +272,8 @@ class PlaylistSheet:
 
     def write(self, updates):
         if updates:
-            response = self.session.post(
-                f"{self.url}/values:batchUpdate",
-                json={"valueInputOption": "RAW", "data": updates},
-                timeout=TIMEOUT,
+            response = batch_update_raw_values(
+                self.session.post, self.url, updates, timeout=TIMEOUT,
             )
             checked_json(response, "Update Spotify Playlists tab")
 
