@@ -219,3 +219,14 @@ test('review tabs move to the end in order and preserve the active tab', () => {
   assert.deepEqual(names, ['Contest Music', 'Template', 'Review Dups', 'Ignored Dups']);
   assert.equal(active, tabs[0]);
 });
+
+test('ignored pair decisions can be read directly below the first-row header', () => {
+  const sheet = {
+    getLastRow: () => 2,
+    getRange(row, column, count, width) {
+      assert.deepEqual([row, column, count, width], [2, 4, 1, 2]);
+      return {getValues: () => [[false, 'ignored-pair']]};
+    },
+  };
+  assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false, 2)), ['ignored-pair']);
+});

@@ -5,7 +5,7 @@ const CONTEST_DUP_LEGACY_TABS = {
   [CONTEST_DUP_REVIEW]: 'Duplicate Review',
   [CONTEST_DUP_IGNORED]: 'Ignored Matches'
 };
-const CONTEST_DUP_OUTPUT_VERSION = 8;
+const CONTEST_DUP_OUTPUT_VERSION = 9;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -58,7 +58,8 @@ function publishContestDuplicates(workbook, properties, config, expires) {
   const songs = [...entries.values()];
   const review = getContestDuplicateReview(workbook);
   const ignored = getContestDuplicateReview(workbook, CONTEST_DUP_IGNORED);
-  const ignoredKeys = new Set(readContestPairDecisions(ignored, false));
+  const ignoredDataRow = ignored.getRange('A1').getDisplayValue() === 'Match' ? 2 : 3;
+  const ignoredKeys = new Set(readContestPairDecisions(ignored, false, ignoredDataRow));
   for (const key of readContestPairDecisions(review, true)) ignoredKeys.add(key);
 
   const hashKey = 'scan:' + workbook.getId();
@@ -99,12 +100,12 @@ function partitionContestPairs(matches, ignoredKeys) {
   return {visible, dismissed};
 }
 
-function readContestPairDecisions(sheet, checked) {
-  const count = sheet.getLastRow() - 2;
+function readContestPairDecisions(sheet, checked, firstRow = 3) {
+  const count = sheet.getLastRow() - firstRow + 1;
   if (count <= 0) return [];
-  const rows = sheet.getRange(3, 4, count, 2).getValues();
+  const rows = sheet.getRange(firstRow, 4, count, 2).getValues();
   const legacyNotes = rows.some(([value, key]) => !key && (typeof value === 'boolean' ||
-    value === 'TRUE' || value === 'FALSE')) ? sheet.getRange(3, 4, count).getNotes() : [];
+    value === 'TRUE' || value === 'FALSE')) ? sheet.getRange(firstRow, 4, count).getNotes() : [];
   return rows.flatMap(([value, key], index) => {
     const legacyKey = legacyNotes[index]?.[0];
     const decision = typeof value === 'boolean' ? value
@@ -198,28 +199,33 @@ function writeContestDuplicateReview(workbook, review, matches, ignored) {
     ...matches.map(([first, other, label]) => [plain(label), linked(first), linked(other)])
   ];
   if (!matches.length) rows.push([plain(ignored ? 'No ignored matches' : 'No matches'), plain(''), plain('')]);
+  const headerRow = ignored ? 1 : 2;
+  const firstMatchRow = headerRow + 1;
+  const lastRow = headerRow + rows.length - 1;
   const oldRows = review.getLastRow();
   const capacity = review.getMaxRows();
-  if (rows.length + 1 > capacity) review.insertRowsAfter(capacity, rows.length + 1 - capacity);
-  review.getRange(2, 1, rows.length, 3).setRichTextValues(rows);
-  if (ignored) review.getRange('A1:C1').setValues([[CONTEST_DUP_IGNORED, '', '']]);
-  review.getRange('D2').setValue(ignored ? 'Unignore' : 'Ignore');
-  review.getRange(2, 1, 1, 4).setFontWeight('bold');
+  if (lastRow > capacity) review.insertRowsAfter(capacity, lastRow - capacity);
+  review.getRange(headerRow, 1, rows.length, 3).setRichTextValues(rows);
+  review.getRange(headerRow, 4).setValue(ignored ? 'Unignore' : 'Ignore');
+  review.getRange(headerRow, 1, 1, 4).setFontWeight('bold');
+  review.setFrozenRows(headerRow);
   review.setColumnWidth(4, 80);
   review.hideColumns(5);
-  const checkboxRows = Math.max(1, matches.length, oldRows - 2);
-  review.getRange(3, 4, checkboxRows, 2).clearContent();
-  review.getRange(3, 4, checkboxRows).clearDataValidations().clearNote();
+  const checkboxRows = Math.max(1, matches.length, oldRows - headerRow);
+  review.getRange(firstMatchRow, 4, checkboxRows, 2).clearContent();
+  review.getRange(firstMatchRow, 4, checkboxRows).clearDataValidations().clearNote();
   if (matches.length) {
-    review.getRange(3, 4, matches.length, 2).setValues(matches.map(match => [false, contestPairKey(match)]));
-    review.getRange(3, 4, matches.length).setDataValidation(
+    review.getRange(firstMatchRow, 4, matches.length, 2)
+      .setValues(matches.map(match => [false, contestPairKey(match)]));
+    review.getRange(firstMatchRow, 4, matches.length).setDataValidation(
       SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
   }
-  review.getRange(3, 1, rows.length - 1, 3).setWrap(true).setVerticalAlignment('top');
+  review.getRange(firstMatchRow, 1, rows.length - 1, 3)
+    .setFontWeight('normal').setWrap(true).setVerticalAlignment('top');
   SpreadsheetApp.flush();
-  review.autoResizeRows(3, rows.length - 1);
-  if (oldRows > rows.length + 1) {
-    review.getRange(rows.length + 2, 1, oldRows - rows.length - 1, 3).clearContent();
+  review.autoResizeRows(firstMatchRow, rows.length - 1);
+  if (oldRows > lastRow) {
+    review.getRange(lastRow + 1, 1, oldRows - lastRow, 3).clearContent();
   }
 }
 
