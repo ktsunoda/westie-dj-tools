@@ -55,8 +55,10 @@ class SpotifyOutputTests(unittest.TestCase):
         self.assertEqual(output.api.call_args_list, [
             call("POST", "/me/playlists", "access",
                  json={"name": "2026.10.10 Event", "public": False, "description": ""}),
-            call("POST", "/playlists/test/items", "access", json={"uris": ["spotify:track:matched"] * 100}),
-            call("POST", "/playlists/test/items", "access", json={"uris": ["spotify:track:matched"]}),
+            call("POST", "/playlists/test/items", access_token="access",
+                 json={"uris": ["spotify:track:matched"] * 100}),
+            call("POST", "/playlists/test/items", access_token="access",
+                 json={"uris": ["spotify:track:matched"]}),
         ])
         self.assertEqual(output.search.call_count, 2)
 

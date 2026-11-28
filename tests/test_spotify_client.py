@@ -1,10 +1,22 @@
 import unittest
 from unittest.mock import Mock
 
-from shared.spotify.client import is_invalid_grant, refresh_access_token, request_spotify
+from shared.spotify.client import (
+    append_playlist_items,
+    is_invalid_grant,
+    refresh_access_token,
+    request_spotify,
+)
 
 
 class SpotifyClientTests(unittest.TestCase):
+    def test_append_preserves_repeat_plays_and_returns_api_result(self):
+        api = Mock(return_value={"snapshot_id": "after"})
+        uris = ["spotify:track:first", "spotify:track:second", "spotify:track:first"]
+
+        self.assertIs(append_playlist_items(api, "test", uris), api.return_value)
+        api.assert_called_once_with("POST", "/playlists/test/items", json={"uris": uris})
+
     def test_refresh_returns_response_for_caller_to_handle(self):
         post = Mock()
         self.assertIs(refresh_access_token(post, "client", "secret", "refresh"), post.return_value)

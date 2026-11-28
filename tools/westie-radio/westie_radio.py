@@ -11,7 +11,12 @@ from functools import partial
 
 from shared.google_drive import download_text, iter_folder_files
 from shared.spotify import TrackOverrides, find_track
-from shared.spotify.client import is_invalid_grant, refresh_access_token, request_spotify
+from shared.spotify.client import (
+    append_playlist_items,
+    is_invalid_grant,
+    refresh_access_token,
+    request_spotify,
+)
 from shared.virtualdj import parse_m3u
 
 LOG = logging.getLogger(__name__)
@@ -113,7 +118,7 @@ class Spotify:
         return snapshot, uris
 
     def append(self, uris):
-        self.api("POST", self.path + "/items", json={"uris": uris})
+        append_playlist_items(self.api, self.playlist, uris)
 
     def remove(self, snapshot, uris):
         return self.api("DELETE", self.path + "/items", json={

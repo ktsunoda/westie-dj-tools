@@ -33,3 +33,8 @@ def playlist_item_batches(uris):
     """Yield append-sized batches in order, preserving repeat plays."""
     for start in range(0, len(uris), 100):
         yield uris[start:start + 100]
+
+
+def append_playlist_items(api, playlist_id, uris):
+    """Append one batch and return the caller's API result."""
+    return api("POST", f"/playlists/{playlist_id}/items", json={"uris": uris})
