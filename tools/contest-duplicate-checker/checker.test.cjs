@@ -325,7 +325,7 @@ test('recognizes the Africa cover through its base title and a whole shared arti
   const second = 'africa - toto';
   assert.deepEqual(matches(first, second), [[0, 1, 'Possible duplicate']]);
   const pairs = context.findContestMatches([{text: first}, {text: second}]);
-  assert.equal(pairs[0][3], 'Same base title, shared artist: Toto');
+  assert.equal(pairs[0].length, 3);
 });
 
 test('requires a shared complete artist and preserves title parentheses', () => {
@@ -335,4 +335,17 @@ test('requires a shared complete artist and preserves title parentheses', () => 
   assert.deepEqual(matches('Africa - Totoro & Tyler Ward', 'Africa - Toto'), []);
   assert.deepEqual(matches('Sweet Dreams (Are Made of This) - Eurythmics', 'Sweet Dreams - Eurythmics'), []);
   assert.deepEqual(matches('Africa - Toto & Tyler Ward', 'Rosanna - Toto'), []);
+});
+
+test('matches one-sided hyphens and the original bare-hyphen Stripped variant', () => {
+  const stripped = '99 - Never Be Without Love (Stripped) - Billy Raffoul  ';
+  for (const entry of [
+    'Billy Raffoul- Never Be Without Love',
+    'Billy Raffoul -Never Be Without Love',
+    'Billy Raffoul-Never Be Without Love',
+  ]) {
+    assert.deepEqual(matches(entry, stripped), [[0, 1, 'Possible duplicate']]);
+  }
+  assert.deepEqual(matches('99 - Test -Jay-Z', 'Jay-Z - Test'), [[0, 1, 'Likely duplicate']]);
+  assert.deepEqual(matches('Billy Raffoul-Never Be Without Love'), []);
 });

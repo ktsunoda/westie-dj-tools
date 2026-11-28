@@ -5,7 +5,7 @@ const CONTEST_DUP_LEGACY_TABS = {
   [CONTEST_DUP_REVIEW]: 'Duplicate Review',
   [CONTEST_DUP_IGNORED]: 'Ignored Matches'
 };
-const CONTEST_DUP_OUTPUT_VERSION = 10;
+const CONTEST_DUP_OUTPUT_VERSION = 11;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -196,9 +196,7 @@ function writeContestDuplicateReview(workbook, review, matches, ignored) {
     .build();
   const rows = [
     [plain('Match'), plain('First use'), plain('Other use')],
-    ...matches.map(([first, other, label, reason]) => [
-      plain(reason ? label + '\n' + reason : label), linked(first), linked(other)
-    ])
+    ...matches.map(([first, other, label]) => [plain(label), linked(first), linked(other)])
   ];
   if (!matches.length) rows.push([plain(ignored ? 'No ignored matches' : 'No matches'), plain(''), plain('')]);
   const headerRow = ignored ? 1 : 2;

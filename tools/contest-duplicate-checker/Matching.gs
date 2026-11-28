@@ -6,24 +6,28 @@ function normalizeContestPart(value) {
 }
 
 function parseContestSong(text) {
-  const split = value => value.split(/\s+[-–—|]\s+|\s*[–—|]\s*/);
-  const withoutTempo = text.trim().replace(/^\d{2,3}(?:\.\d+)?\s*(?:bpm\s*)?[-–—:|]\s*/i, '');
-  const stripped = split(withoutTempo);
-  const parts = stripped.length === 2 ? stripped : split(text.trim());
-  if (parts.length !== 2) return null;
+  const original = text.trim();
+  const withoutTempo = original.replace(/^\d{2,3}(?:\.\d+)?\s*(?:bpm\s*)?[-–—:|]\s*/i, '');
+  const separator = /\s+-\s*|\s*-\s+|\s*[–—|]\s*/;
+  const candidates = [withoutTempo, original];
+  const parts = candidates.map(value => value.split(separator)).find(fields => fields.length === 2)
+    // One bare hyphen can be interpreted as a separator when another entry corroborates the pair.
+    || candidates.filter(value => !separator.test(value))
+      .map(value => value.split('-')).find(fields => fields.length === 2);
+  if (!parts) return null;
   const fields = parts.map(normalizeContestPart);
   if (fields.some(field => !field)) return null;
   const baseFields = parts.map(part => normalizeContestPart(
-    part.replace(/\s*[([][^()[\]]*\b(?:remix|edit|version|mix|unplugged|acoustic|live|radio|cover)\b[^()[\]]*[)\]]\s*$/i, '')
+    part.replace(/\s*[([][^()[\]]*\b(?:remix|edit|version|mix|unplugged|acoustic|live|radio|cover|stripped)\b[^()[\]]*[)\]]\s*$/i, '')
   ));
-  const titleArtists = new Map();
+  const titleArtists = new Set();
   // Entries can be title-first or artist-first, so index both interpretations.
   for (const [index, title] of baseFields.entries()) {
     if (!title) continue;
     const credits = parts[1 - index].split(/\s*[,;]\s*|\s+(?:&|feat\.?|ft\.?|featuring)\s+/i);
     for (const credit of credits) {
       const artist = normalizeContestPart(credit);
-      if (artist) titleArtists.set(JSON.stringify([title, artist]), credit.trim());
+      if (artist) titleArtists.add(JSON.stringify([title, artist]));
     }
   }
   return {fields, baseFields, titleArtists, key: JSON.stringify([...fields].sort())};
@@ -59,18 +63,9 @@ function findContestMatches(entries) {
       matches.push([exact, current, 'Likely duplicate']);
       continue;
     }
-    const candidates = new Map(song.fields.flatMap(field => byField.get(field) || [])
-      .map(previous => [previous, '']));
-    for (const key of song.titleArtists.keys()) {
-      for (const previous of byTitleArtist.get(key) || []) {
-        if (!candidates.get(previous)) candidates.set(previous, previous.titleArtists.get(key));
-      }
-    }
-    for (const [previous, sharedArtist] of candidates) {
-      if (sharedArtist) {
-        matches.push([previous, current, 'Possible duplicate', 'Same base title, shared artist: ' + sharedArtist]);
-        continue;
-      }
+    const versionMatches = new Set([...song.titleArtists].flatMap(key => byTitleArtist.get(key) || []));
+    const candidates = new Set([...song.fields.flatMap(field => byField.get(field) || []), ...versionMatches]);
+    for (const previous of candidates) {
       const matchesOtherField = song.fields.some((field, index) => {
         const shared = previous.fields.indexOf(field);
         if (shared < 0) return false;
@@ -79,11 +74,11 @@ function findContestMatches(entries) {
         return (song.baseFields[other] && song.baseFields[other] === previous.baseFields[previousOther]) ||
           contestSingleEdit(song.fields[other], previous.fields[previousOther]);
       });
-      if (matchesOtherField) matches.push([previous, current, 'Possible duplicate']);
+      if (versionMatches.has(previous) || matchesOtherField) matches.push([previous, current, 'Possible duplicate']);
     }
     // Index one representative per exact group for fuzzy comparisons.
     byKey.set(song.key, current);
-    for (const key of song.titleArtists.keys()) {
+    for (const key of song.titleArtists) {
       if (!byTitleArtist.has(key)) byTitleArtist.set(key, []);
       byTitleArtist.get(key).push(current);
     }
