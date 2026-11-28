@@ -11,10 +11,10 @@ for each new row.
 To set up a new workbook, share a Google spreadsheet with exactly one empty tab
 with the service account as Editor. On the first run, the job renames the
 workbook and its first tab, sets up the headers, column widths and Status
-dropdown, and adds three live views. **Needs Action** shows ⏸️, ⚠️, and ❌,
-**Pending** shows ▶️ and ⚠️, and **On SwingStation** shows ✅. Edit statuses in
-**Spotify Playlists**, or open its saved **Needs Action** filter view from
-**Data → Change view** to edit ⏸️, ⚠️, and ❌ rows. The main tab opens
+dropdown, and adds four live views. **Needs Action** shows ⏸️, ⚠️, and ❌,
+**Pending** shows ▶️ and ⚠️, **Backlog** shows 🤔, and **On SwingStation** shows ✅. Edit statuses in
+**Spotify Playlists**, or open a saved filter view from **Data → Change view**.
+**Needs Action** displays ⏸️, ⚠️, and ❌ rows, and **Backlog** displays 🤔 rows. The main tab opens
 unfiltered. Setup only runs on a workbook with one empty tab.
 
 | Status | Meaning |
@@ -24,6 +24,7 @@ unfiltered. Setup only runs on a workbook with one empty tab.
 | ✅ | Published or already uploaded. |
 | ⚠️ | Needs attention and will retry automatically. Used when an approved playlist's event is missing or its upload times out. |
 | ❌ | Needs a fix. Read the Reason column, fix the issue, and switch back to ▶️ to retry. |
+| 🤔 | Maybe later. Set it back to ▶️ when ready to publish. |
 | 🚫 | Ignored. New private playlists get this status and the reason Private playlist. You can also set it manually. |
 
 Approved titles start with a date in `YYYY.MM.DD`, `YYYY-MM-DD`, or
