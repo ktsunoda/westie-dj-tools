@@ -25,10 +25,12 @@ TAB_NAME = "Spotify Playlists"
 TAB = f"'{TAB_NAME}'"
 HEADERS = ["Spotify Playlist ID", "Name", "Spotify URL", "Visibility", "Status", "Reason"]
 PAUSED, APPROVED, DONE, WARNING, ERROR, IGNORED = "⏸️", "▶️", "✅", "⚠️", "❌", "🚫"
+BACKLOG = "🤔"
 COLUMN_WIDTHS = (205, 285, 105, 80, 72, 420)
 VIEWS = (
     ("Needs Action", (PAUSED, WARNING, ERROR), "No playlists need action"),
     ("Pending", (APPROVED, WARNING), "No pending playlists"),
+    ("Backlog", (BACKLOG,), "No playlists in the backlog"),
     ("On SwingStation", (DONE,), "Nothing on SwingStation yet"),
 )
 EVENT_MISSING = "Event not found: "
@@ -198,7 +200,7 @@ def workbook_setup_requests(sheet_id):
                 "rule": {
                     "condition": {"type": "ONE_OF_LIST", "values": [
                         {"userEnteredValue": status}
-                        for status in (PAUSED, APPROVED, WARNING, ERROR, IGNORED, DONE)
+                        for status in (PAUSED, APPROVED, WARNING, ERROR, BACKLOG, IGNORED, DONE)
                     ]},
                     "strict": True,
                     "showCustomUi": True,

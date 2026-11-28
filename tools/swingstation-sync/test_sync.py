@@ -39,7 +39,7 @@ class SyncTests(unittest.TestCase):
         }])
         self.assertEqual(
             [r["addSheet"]["properties"]["title"] for r in batch if "addSheet" in r],
-            ["Needs Action", "Pending", "On SwingStation"],
+            ["Needs Action", "Pending", "Backlog", "On SwingStation"],
         )
         cells = [r["updateCells"]["rows"] for r in batch if "updateCells" in r]
         for rows in cells:
@@ -51,6 +51,7 @@ class SyncTests(unittest.TestCase):
             [
                 """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="⏸️")+('Spotify Playlists'!E:E="⚠️")+('Spotify Playlists'!E:E="❌")),"No playlists need action")""",
                 """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="▶️")+('Spotify Playlists'!E:E="⚠️")),"No pending playlists")""",
+                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="🤔")),"No playlists in the backlog")""",
                 """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="✅")),"Nothing on SwingStation yet")""",
             ],
         )
@@ -58,7 +59,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(validation), 1)
         self.assertEqual(
             [option["userEnteredValue"] for option in validation[0]["rule"]["condition"]["values"]],
-            ["⏸️", "▶️", "⚠️", "❌", "🚫", "✅"],
+            ["⏸️", "▶️", "⚠️", "❌", "🤔", "🚫", "✅"],
         )
         self.assertEqual(validation[0]["range"], {
             "sheetId": 0, "startRowIndex": 1, "startColumnIndex": 4, "endColumnIndex": 5,
