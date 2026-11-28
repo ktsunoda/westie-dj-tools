@@ -130,7 +130,7 @@ function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
 }
 
 function writeContestDuplicateStatus(review, expires, expired) {
-  review.getRange('A1').setValue(expired ? '⚪ Disabled' : '🟢 Active');
+  review.getRange('A1').setValue(expired ? '🔴 Disabled' : '🟢 Active');
 }
 
 function contestScanTimeFormula(now) {
