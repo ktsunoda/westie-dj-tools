@@ -1,7 +1,7 @@
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
 const CONTEST_DUP_REVIEW = 'Duplicate Review';
 const CONTEST_DUP_IGNORED = 'Ignored Matches';
-const CONTEST_DUP_OUTPUT_VERSION = 5;
+const CONTEST_DUP_OUTPUT_VERSION = 6;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -173,9 +173,9 @@ function writeContestDuplicateReview(workbook, review, matches, ignored) {
   if (rows.length + 1 > capacity) review.insertRowsAfter(capacity, rows.length + 1 - capacity);
   review.getRange(2, 1, rows.length, 3).setRichTextValues(rows);
   if (ignored) review.getRange('A1:C1').setValues([[CONTEST_DUP_IGNORED, '', '']]);
-  review.getRange('D2').setValue(ignored ? 'Restore pair' : 'Ignore pair');
+  review.getRange('D2').setValue(ignored ? 'Unignore' : 'Ignore');
   review.getRange(2, 1, 1, 4).setFontWeight('bold');
-  review.setColumnWidth(4, 210);
+  review.setColumnWidth(4, 80);
   if (!ignored) review.setColumnWidth(5, 150);
   const controls = review.getRange(3, 4, Math.max(1, matches.length, oldRows - 2));
   controls.clearContent().clearDataValidations().clearNote();

@@ -21,7 +21,7 @@ An existing workbook-bound checker must have its old timer stopped before regist
 
 **Duplicate Review** starts with **🟢 Active** or **🔴 Disabled**, followed by **Last Scan (every min)** and its timestamp. In the adjacent city dropdown, choose San Francisco, Austin, Atlanta, London, Frankfurt, or Tokyo by city and country to convert the last scan time immediately. The time follows each city's daylight saving rules. Frankfurt is the default. The effective expiration date is in **Scan Status** in the registry.
 
-Check **Ignore pair** to move a match to **Ignored Matches** on the next scan. Check **Restore pair** there to bring it back. Highlights remain on source cells that still have another visible match. A dismissal applies to the two source cells and their current text. Changing either entry invalidates it.
+Check **Ignore** to move a match to **Ignored Matches** on the next scan. Check **Unignore** there to bring it back. Highlights remain on source cells that still have another visible match. A dismissal applies to the two source cells and their current text. Changing either entry invalidates it.
 
 ## Track scans in the registry
 
