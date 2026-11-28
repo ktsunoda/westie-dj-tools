@@ -1,7 +1,14 @@
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
 const CONTEST_DUP_REVIEW = 'Duplicate Review';
 const CONTEST_DUP_IGNORED = 'Ignored Matches';
-const CONTEST_DUP_OUTPUT_VERSION = 3;
+const CONTEST_DUP_OUTPUT_VERSION = 4;
+const CONTEST_DUP_TIMEZONES = {
+  Berlin: 'Europe/Berlin',
+  London: 'Europe/London',
+  Chicago: 'America/Chicago',
+  'New York': 'America/New_York',
+  Tokyo: 'Asia/Tokyo'
+};
 
 function contestDuplicateConfig(workbook, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length) {
@@ -56,7 +63,8 @@ function publishContestDuplicates(workbook, properties, config, expires) {
   ));
   const previousHash = properties.getProperty(hashKey);
   let hash = getHash(ignoredKeys);
-  if (hash !== previousHash) {
+  const rebuilt = hash !== previousHash;
+  if (rebuilt) {
     const matches = findContestMatches(songs);
     const {visible, dismissed} = partitionContestPairs(matches, ignoredKeys);
     writeContestDuplicateReview(workbook, ignored, dismissed, true);
@@ -66,7 +74,7 @@ function publishContestDuplicates(workbook, properties, config, expires) {
     hash = getHash(dismissed.map(contestPairKey));
   }
 
-  review.getRange('E1:F1').setValues([['Last successful scan (UTC)', new Date().toISOString()]]);
+  writeContestScanTimes(review, new Date(), rebuilt);
   SpreadsheetApp.flush();
   if (hash !== previousHash) properties.setProperty(hashKey, hash);
 }
@@ -125,41 +133,59 @@ function writeContestDuplicateStatus(review, expires, expired) {
     (expired ? 'Scanning expired on ' : 'Scanning until ') + expires + ' (UTC)');
 }
 
+function writeContestScanTimes(review, now, rebuilt) {
+  const results = review.getRange('C1');
+  const saved = new Date(results.getNote());
+  const updated = rebuilt || !Number.isFinite(saved.getTime()) ? now : saved;
+  const selector = review.getRange('E1');
+  const selected = selector.getDisplayValue();
+  const city = Object.prototype.hasOwnProperty.call(CONTEST_DUP_TIMEZONES, selected) ? selected : 'Berlin';
+  if (rebuilt || city !== selected) {
+    selector.setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(Object.keys(CONTEST_DUP_TIMEZONES), true)
+      .setAllowInvalid(false).setHelpText('Timezone for the scan timestamps').build());
+    if (city !== selected) selector.setValue(city);
+    review.getRange('F1').clearContent();
+  }
+  const format = date => Utilities.formatDate(date, CONTEST_DUP_TIMEZONES[city], 'yyyy-MM-dd HH:mm:ss z');
+  review.getRange('A1:C1').setValues([[
+    'Last successful scan', format(now), 'Results last changed: ' + format(updated)
+  ]]);
+  if (rebuilt || !Number.isFinite(saved.getTime())) results.setNote(updated.toISOString());
+}
+
 function writeContestDuplicateReview(workbook, review, matches, ignored) {
   const plain = text => SpreadsheetApp.newRichTextValue().setText(text).build();
-  const linked = entry => {
-    const location = entry.name + '!' + entry.cell;
-    const url = workbook.getUrl().split('#')[0] + '#gid=' + entry.sheetId + '&range=' + entry.cell;
-    return SpreadsheetApp.newRichTextValue()
-      .setText(entry.text + '\n' + location)
-      .setLinkUrl(entry.text.length + 1, entry.text.length + 1 + location.length, url)
-      .build();
-  };
+  const linked = entry => SpreadsheetApp.newRichTextValue()
+    .setText(entry.cell + ': ' + entry.text)
+    .setLinkUrl(workbook.getUrl().split('#')[0] + '#gid=' + entry.sheetId + '&range=' + entry.cell)
+    .build();
   const rows = [
-    [plain(ignored ? CONTEST_DUP_IGNORED : CONTEST_DUP_REVIEW),
-      plain('Results last changed (UTC)'), plain(new Date().toISOString())],
     [plain('Match'), plain('First use'), plain('Other use')],
     ...matches.map(([first, other, label]) => [plain(label), linked(first), linked(other)])
   ];
   if (!matches.length) rows.push([plain(ignored ? 'No ignored matches' : 'No matches'), plain(''), plain('')]);
   const oldRows = review.getLastRow();
   const capacity = review.getMaxRows();
-  if (rows.length > capacity) review.insertRowsAfter(capacity, rows.length - capacity);
-  review.getRange(1, 1, rows.length, 3).setRichTextValues(rows);
+  if (rows.length + 1 > capacity) review.insertRowsAfter(capacity, rows.length + 1 - capacity);
+  review.getRange(2, 1, rows.length, 3).setRichTextValues(rows);
+  if (ignored) review.getRange('A1:C1').setValues([[CONTEST_DUP_IGNORED, '', '']]);
   review.getRange('D2').setValue(ignored ? 'Restore pair' : 'Ignore pair');
   review.getRange(2, 1, 1, 4).setFontWeight('bold');
   review.setColumnWidth(4, 210);
-  if (!ignored) review.setColumnWidths(5, 2, 180);
+  if (!ignored) review.setColumnWidth(5, 150);
   const controls = review.getRange(3, 4, Math.max(1, matches.length, oldRows - 2));
   controls.clearContent().clearDataValidations().clearNote();
   if (matches.length) {
     review.getRange(3, 4, matches.length).insertCheckboxes()
       .setNotes(matches.map(match => [contestPairKey(match)]));
   }
-  review.getRange(3, 1, rows.length - 2, 3).setWrap(true).setVerticalAlignment('top');
+  review.getRange(3, 1, rows.length - 1, 3).setWrap(true).setVerticalAlignment('top');
   SpreadsheetApp.flush();
-  review.autoResizeRows(3, rows.length - 2);
-  if (oldRows > rows.length) review.getRange(rows.length + 1, 1, oldRows - rows.length, 3).clearContent();
+  review.autoResizeRows(3, rows.length - 1);
+  if (oldRows > rows.length + 1) {
+    review.getRange(rows.length + 2, 1, oldRows - rows.length - 1, 3).clearContent();
+  }
 }
 
 function updateContestDuplicateHighlights(sheets, matches) {

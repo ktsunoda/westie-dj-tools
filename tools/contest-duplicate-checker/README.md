@@ -19,7 +19,7 @@ An existing workbook-bound checker must have its old timer stopped before regist
 
 ## Review and dismiss matches
 
-**Duplicate Review** shows **Last successful scan (UTC)** even when no matches changed. **Results last changed (UTC)** shows when the list was last rebuilt. When scanning expires, both timestamps are preserved.
+**Duplicate Review** shows **Last successful scan** first, even when no matches changed. **Results last changed** shows when the list was last rebuilt. Choose Berlin, London, Chicago, New York, or Tokyo in the city dropdown. Both timestamps use that city’s local time, including daylight saving, on the next scan. Berlin is the default. Expiration remains in UTC. When scanning expires, both timestamps are preserved.
 
 Check **Ignore pair** to move a match to **Ignored Matches** on the next scan. Check **Restore pair** there to bring it back. Highlights remain on source cells that still have another visible match. A dismissal applies to the two source cells and their current text. Changing either entry invalidates it.
 

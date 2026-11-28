@@ -181,3 +181,27 @@ test('review selects checked pairs and ignored matches retain only unchecked res
   assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, true)), ['a']);
   assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false)), ['b']);
 });
+
+test('scan timestamp advances while the result timestamp keeps its instant when the city changes', () => {
+  const original = '2027-01-20T03:00:00.000Z';
+  let city = 'Chicago';
+  let header;
+  const ranges = {
+    C1: {getNote: () => original},
+    E1: {getDisplayValue: () => city},
+    'A1:C1': {setValues: values => { header = Array.from(values[0]); }},
+  };
+  context.Utilities = {formatDate: (time, zone) => zone + ' ' + time.toISOString()};
+  const sheet = {getRange: address => ranges[address]};
+  context.writeContestScanTimes(sheet, new Date('2027-01-21T03:00:00Z'), false);
+  assert.deepEqual(header, [
+    'Last successful scan', 'America/Chicago 2027-01-21T03:00:00.000Z',
+    'Results last changed: America/Chicago ' + original,
+  ]);
+  city = 'Tokyo';
+  context.writeContestScanTimes(sheet, new Date('2027-01-22T03:00:00Z'), false);
+  assert.deepEqual(header, [
+    'Last successful scan', 'Asia/Tokyo 2027-01-22T03:00:00.000Z',
+    'Results last changed: Asia/Tokyo ' + original,
+  ]);
+});
