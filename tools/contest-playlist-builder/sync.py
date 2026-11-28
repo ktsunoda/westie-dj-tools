@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from functools import partial
 from urllib.parse import quote
 
+from shared.google_sheets import SPREADSHEETS_URL, batch_get_values, batch_update_raw_values
 from shared.spotify import TrackOverrides, find_track
 from shared.spotify.client import (
     append_playlist_items,
@@ -108,7 +109,7 @@ class Sheets:
         self.session = session
 
     def request(self, spreadsheet, method, path, operation, **kwargs):
-        url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet}{path}"
+        url = f"{SPREADSHEETS_URL}/{spreadsheet}{path}"
         return checked_json(self.session.request(method, url, timeout=60, **kwargs), operation)
 
     def tabs(self, spreadsheet):
@@ -119,20 +120,17 @@ class Sheets:
     def read(self, spreadsheet, ranges, *, render_option="UNFORMATTED_VALUE"):
         if not ranges:
             return []
-        data = self.request(
-            spreadsheet, "GET", "/values:batchGet", "Read Sheets values",
-            params={"ranges": ranges, "valueRenderOption": render_option},
-        )
-        return [item.get("values", []) for item in data["valueRanges"]]
+        get = partial(self.request, spreadsheet, "GET", operation="Read Sheets values")
+        return batch_get_values(get, ranges, render_option=render_option)
 
     def write(self, spreadsheet, values):
         if values:
-            self.request(
-                spreadsheet, "POST", "/values:batchUpdate", "Write Sheets values",
-                json={"valueInputOption": "RAW", "data": [
-                    {"range": address, "values": rows} for address, rows in values.items()
-                ]},
+            updates = [{"range": address, "values": rows} for address, rows in values.items()]
+            response = batch_update_raw_values(
+                partial(self.session.request, "POST"),
+                f"{SPREADSHEETS_URL}/{spreadsheet}", updates, timeout=60,
             )
+            checked_json(response, "Write Sheets values")
 
     def append_failures(self, spreadsheet, rows):
         if rows:

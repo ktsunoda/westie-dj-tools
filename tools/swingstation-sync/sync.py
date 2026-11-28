@@ -4,13 +4,21 @@ import argparse
 import logging
 import os
 import re
+import sys
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote
 
 import google.auth
 import requests
 from google.auth.transport.requests import AuthorizedSession
+
+if __name__ == "__main__":
+    # Direct script invocations put the tool directory on the import path.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from shared.google_sheets import batch_update_raw_values
 
 WORKBOOK_NAME = "SwingStation Sync"
 TAB_NAME = "Spotify Playlists"
@@ -261,10 +269,8 @@ class PlaylistSheet:
 
     def write(self, updates):
         if updates:
-            response = self.session.post(
-                f"{self.url}/values:batchUpdate",
-                json={"valueInputOption": "RAW", "data": updates},
-                timeout=TIMEOUT,
+            response = batch_update_raw_values(
+                self.session.post, self.url, updates, timeout=TIMEOUT,
             )
             checked_json(response, "Update Spotify Playlists tab")
 
