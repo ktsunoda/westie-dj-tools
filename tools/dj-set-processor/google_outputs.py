@@ -5,8 +5,8 @@ import re
 from secrets import randbelow
 
 from shared.google_drive import DRIVE_FILES_URL, download_text, iter_folder_files
+from shared.google_sheets import SPREADSHEETS_URL, batch_get_values
 
-SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 HEADERS = [
     "Artist", "Song", "Duration", "Date", "Venue", "Event Type", "City",
     "State/Province", "Country/Region", "Competition", "Spotify", "Row #",
@@ -77,16 +77,16 @@ def bumper_song_keys(rows):
 class HistorySheet:
     def __init__(self, session, workbook_id):
         self.session = session
-        self.url = f"{SHEETS}/{workbook_id}"
+        self.url = f"{SPREADSHEETS_URL}/{workbook_id}"
 
-    def read(self, path="", **params):
+    def read(self, path="", *, params):
         response = self.session.get(self.url + path, params=params, timeout=30)
         response.raise_for_status()
         return response.json()
 
     def __call__(self, playlist, tracks):
         year = str(playlist.played_on.year)
-        sheets = self.read(fields="sheets(properties(sheetId,title,gridProperties))")
+        sheets = self.read(params={"fields": "sheets(properties(sheetId,title,gridProperties))"})
         tabs = {s["properties"]["title"]: s["properties"] for s in sheets["sheets"]}
         current = tabs.get(year)
         source = current or tabs.get(str(int(year) - 1))
@@ -94,15 +94,12 @@ class HistorySheet:
             raise ValueError("Previous year template is missing")
         source_id = source["sheetId"]
         source_year = source["title"]
-        values = self.read(
-            "/values:batchGet",
-            ranges=[f"'{source_year}'!A1:B", f"'{source_year}'!A1:L2",
-                    "'Event Details'!B2:B", "'Bumper Music'"],
-            valueRenderOption="FORMULA",
+        existing, layout, events, bumper = batch_get_values(
+            self.read,
+            [f"'{source_year}'!A1:B", f"'{source_year}'!A1:L2",
+             "'Event Details'!B2:B", "'Bumper Music'"],
+            render_option="FORMULA",
         )
-        existing, layout, events, bumper = [
-            item.get("values", []) for item in values["valueRanges"]
-        ]
         if (len(layout) < 2 or layout[0] != HEADERS or len(layout[1]) < len(HEADERS)
                 or any(not str(layout[1][i]).startswith("=") for i in (5, 6, 7, 8, 11))):
             raise ValueError("Year tab template differs from the expected layout")
@@ -129,8 +126,10 @@ class HistorySheet:
             while target in ids:
                 target = randbelow(2_000_000_000) + 1
             dimensions = self.read(
-                ranges=[f"'{source_year}'!A1:L2"],
-                fields="sheets(data(columnMetadata(pixelSize),rowMetadata(pixelSize)))",
+                params={
+                    "ranges": [f"'{source_year}'!A1:L2"],
+                    "fields": "sheets(data(columnMetadata(pixelSize),rowMetadata(pixelSize)))",
+                },
             )["sheets"][0]["data"][0]
             requests.append({"addSheet": {"properties": {
                 "sheetId": target, "title": year, "index": 0,
