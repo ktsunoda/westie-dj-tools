@@ -382,3 +382,33 @@ test('ignores arbitrary balanced annotations for possible matches, including emb
   ]);
   assert.deepEqual(matches('Africa (Intro) - Toto', 'Africa [Bonus] - Tyler Ward'), []);
 });
+
+test('checkbox refresh preserves valid rules and pending clicks for unchanged pairs', () => {
+  const rule = {getCriteriaType: () => 'checkbox', getCriteriaValues: () => ['Yes', 'No']};
+  context.SpreadsheetApp.DataValidationCriteria = {CHECKBOX: 'checkbox'};
+  const operations = [];
+  const sheet = {
+    getRange(row, column, count, width) {
+      return {
+        getValues: () => [['Yes', 'same'], ['Yes', 'old'], ['', ''], ['', '']],
+        getDataValidations: () => [[rule], [rule], [null], [null]],
+        insertCheckboxes: (...values) => operations.push(['insert', row, count, ...values]),
+        setValues: values => operations.push(['keys', ...Array.from(values, ([key]) => key)]),
+        clearDataValidations() { operations.push(['clear rule', row]); return this; },
+        clearNote() {},
+        clearContent: () => operations.push(['clear content', row, width]),
+      };
+    },
+    getRangeList: addresses => ({
+      setValue: value => operations.push(['reset', ...addresses, value]),
+    }),
+  };
+  context.updateContestPairCheckboxes(sheet, 2, 6, ['same', 'new', 'third', 'fourth']);
+  assert.deepEqual(operations, [
+    ['insert', 4, 2, 'Yes', 'No'],
+    ['reset', 'D3', 'No'],
+    ['keys', 'same', 'new', 'third', 'fourth'],
+    ['clear rule', 6],
+    ['clear content', 6, 2],
+  ]);
+});

@@ -5,7 +5,7 @@ const CONTEST_DUP_LEGACY_TABS = {
   [CONTEST_DUP_REVIEW]: 'Duplicate Review',
   [CONTEST_DUP_IGNORED]: 'Ignored Matches'
 };
-const CONTEST_DUP_OUTPUT_VERSION = 12;
+const CONTEST_DUP_OUTPUT_VERSION = 13;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -218,20 +218,49 @@ function writeContestDuplicateReview(workbook, review, matches, ignored) {
   review.setFrozenRows(headerRow);
   review.setColumnWidth(4, 80);
   review.hideColumns(5);
-  const checkboxRows = Math.max(1, matches.length, oldRows - headerRow);
-  review.getRange(firstMatchRow, 4, checkboxRows, 2).clearContent();
-  review.getRange(firstMatchRow, 4, checkboxRows).clearDataValidations().clearNote();
-  if (matches.length) {
-    review.getRange(firstMatchRow, 5, matches.length)
-      .setValues(matches.map(match => [contestPairKey(match)]));
-    review.getRange(firstMatchRow, 4, matches.length).insertCheckboxes('Yes', 'No');
-  }
+  updateContestPairCheckboxes(review, firstMatchRow, oldRows, matches.map(contestPairKey));
   review.getRange(firstMatchRow, 1, rows.length - 1, 3)
     .setFontWeight('normal').setWrap(true).setVerticalAlignment('top');
   SpreadsheetApp.flush();
   review.autoResizeRows(firstMatchRow, rows.length - 1);
   if (oldRows > lastRow) {
     review.getRange(lastRow + 1, 1, oldRows - lastRow, 3).clearContent();
+  }
+}
+
+function updateContestPairCheckboxes(sheet, firstRow, oldLastRow, keys) {
+  if (keys.length) {
+    const rows = sheet.getRange(firstRow, 4, keys.length, 2).getValues();
+    const rules = sheet.getRange(firstRow, 4, keys.length).getDataValidations();
+    const insert = [];
+    const reset = [];
+    keys.forEach((key, index) => {
+      const [value, previousKey] = rows[index];
+      const [rule] = rules[index];
+      const valid = rule?.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX &&
+        JSON.stringify(rule.getCriteriaValues()) === JSON.stringify(['Yes', 'No']);
+      const row = firstRow + index;
+      if (!valid) {
+        const last = insert[insert.length - 1];
+        if (last && last[1] === row - 1) last[1] = row;
+        else insert.push([row, row]);
+      } else if (previousKey !== key || (value !== 'Yes' && value !== 'No')) {
+        reset.push('D' + row);
+      }
+    });
+    for (const [start, end] of insert) {
+      sheet.getRange(start, 4, end - start + 1).insertCheckboxes('Yes', 'No');
+    }
+    if (reset.length) sheet.getRangeList(reset).setValue('No');
+    if (keys.some((key, index) => key !== rows[index][1])) {
+      sheet.getRange(firstRow, 5, keys.length).setValues(keys.map(key => [key]));
+    }
+  }
+  const firstUnused = firstRow + keys.length;
+  if (oldLastRow >= firstUnused) {
+    const count = oldLastRow - firstUnused + 1;
+    sheet.getRange(firstUnused, 4, count).clearDataValidations().clearNote();
+    sheet.getRange(firstUnused, 4, count, 2).clearContent();
   }
 }
 
