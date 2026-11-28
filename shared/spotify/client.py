@@ -27,3 +27,9 @@ def is_invalid_grant(response):
     except ValueError:
         return False
     return isinstance(payload, dict) and payload.get("error") == "invalid_grant"
+
+
+def playlist_item_batches(uris):
+    """Yield append-sized batches in order, preserving repeat plays."""
+    for start in range(0, len(uris), 100):
+        yield uris[start:start + 100]

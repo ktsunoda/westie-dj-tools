@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from spotify_output import SpotifyReauthorizationRequired
-from virtualdj import parse_m3u
+from shared.virtualdj import parse_m3u
 
 LOGGER = logging.getLogger(__name__)
 TAG_GROUP = re.compile(r" (?P<group>\([^()]*\)|\[[^\[\]]*\])\.m3u$")
