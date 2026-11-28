@@ -36,6 +36,17 @@ class SyncTests(unittest.TestCase):
                     "values": [{"userEnteredValue": '=OR(INDEX($E:$E,ROW())="⏸️",INDEX($E:$E,ROW())="⚠️",INDEX($E:$E,ROW())="❌")'}],
                 }},
             }],
+        }, {
+            "title": "Backlog",
+            "range": {"sheetId": 0, "startRowIndex": 0, "startColumnIndex": 0,
+                      "endColumnIndex": len(sync.HEADERS)},
+            "filterSpecs": [{
+                "columnIndex": 4,
+                "filterCriteria": {"condition": {
+                    "type": "CUSTOM_FORMULA",
+                    "values": [{"userEnteredValue": '=INDEX($E:$E,ROW())="🤔"'}],
+                }},
+            }],
         }])
         self.assertEqual(
             [r["addSheet"]["properties"]["title"] for r in batch if "addSheet" in r],
@@ -49,11 +60,26 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(
             [rows[1]["values"][0]["userEnteredValue"]["formulaValue"] for rows in cells[1:]],
             [
-                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="⏸️")+('Spotify Playlists'!E:E="⚠️")+('Spotify Playlists'!E:E="❌")),"No playlists need action")""",
-                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="▶️")+('Spotify Playlists'!E:E="⚠️")),"No pending playlists")""",
-                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="🤔")),"No playlists in the backlog")""",
+                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="⏸️")+('Spotify Playlists'!E:E="⚠️")+('Spotify Playlists'!E:E="❌")),"Nothing needs action")""",
+                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="▶️")+('Spotify Playlists'!E:E="⚠️")),"Nothing is pending")""",
+                """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="🤔")),"Nothing in the backlog")""",
                 """=IFNA(FILTER('Spotify Playlists'!A:F,('Spotify Playlists'!E:E="✅")),"Nothing on SwingStation yet")""",
             ],
+        )
+        view_ids = {
+            r["addSheet"]["properties"]["title"]: r["addSheet"]["properties"]["sheetId"]
+            for r in batch if "addSheet" in r
+        }
+        def widths(sheet_id):
+            return [
+                r["updateDimensionProperties"]["properties"]["pixelSize"]
+                for r in batch if "updateDimensionProperties" in r
+                and r["updateDimensionProperties"]["range"]["sheetId"] == sheet_id
+            ]
+        self.assertEqual(widths(view_ids["Backlog"]), widths(view_ids["Needs Action"]))
+        self.assertEqual(
+            [cell["userEnteredFormat"] for cell in cells[3][0]["values"]],
+            [cell["userEnteredFormat"] for cell in cells[1][0]["values"]],
         )
         validation = [r["setDataValidation"] for r in batch if "setDataValidation" in r]
         self.assertEqual(len(validation), 1)

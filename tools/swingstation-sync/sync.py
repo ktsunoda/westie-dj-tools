@@ -28,9 +28,9 @@ PAUSED, APPROVED, DONE, WARNING, ERROR, IGNORED = "⏸️", "▶️", "✅", "�
 BACKLOG = "🤔"
 COLUMN_WIDTHS = (205, 285, 105, 80, 72, 420)
 VIEWS = (
-    ("Needs Action", (PAUSED, WARNING, ERROR), "No playlists need action"),
-    ("Pending", (APPROVED, WARNING), "No pending playlists"),
-    ("Backlog", (BACKLOG,), "No playlists in the backlog"),
+    ("Needs Action", (PAUSED, WARNING, ERROR), "Nothing needs action"),
+    ("Pending", (APPROVED, WARNING), "Nothing is pending"),
+    ("Backlog", (BACKLOG,), "Nothing in the backlog"),
     ("On SwingStation", (DONE,), "Nothing on SwingStation yet"),
 )
 EVENT_MISSING = "Event not found: "
@@ -131,23 +131,24 @@ def workbook_setup_requests(sheet_id):
             },
             "fields": "title,gridProperties.frozenRowCount",
         }},
-        {"addFilterView": {"filter": {
-            "title": "Needs Action",
+    ]
+    for name, statuses, _ in VIEWS:
+        if name not in {"Needs Action", "Backlog"}:
+            continue
+        conditions = ",".join(f'INDEX($E:$E,ROW())="{status}"' for status in statuses)
+        formula = f"=OR({conditions})" if len(statuses) > 1 else f"={conditions}"
+        requests.append({"addFilterView": {"filter": {
+            "title": name,
             "range": {"sheetId": sheet_id, "startRowIndex": 0, "startColumnIndex": 0,
                       "endColumnIndex": len(HEADERS)},
             "filterSpecs": [{
                 "columnIndex": HEADERS.index("Status"),
                 "filterCriteria": {"condition": {
                     "type": "CUSTOM_FORMULA",
-                    "values": [{"userEnteredValue": (
-                        '=OR(' + ','.join(
-                            f'INDEX($E:$E,ROW())="{status}"' for status in VIEWS[0][1]
-                        ) + ')'
-                    )}],
+                    "values": [{"userEnteredValue": formula}],
                 }},
             }],
-        }}},
-    ]
+        }}})
     tabs = [(sheet_id, None)]
     view_ids = (candidate for candidate in range(len(VIEWS) + 1) if candidate != sheet_id)
     for name, statuses, empty_message in VIEWS:
