@@ -3,12 +3,12 @@ const CONTEST_DUP_REVIEW = 'Duplicate Review';
 const CONTEST_DUP_IGNORED = 'Ignored Matches';
 const CONTEST_DUP_OUTPUT_VERSION = 5;
 const CONTEST_DUP_TIMEZONES = {
-  SF: 'America/Los_Angeles',
-  Austin: 'America/Chicago',
-  Atlanta: 'America/New_York',
-  London: 'Europe/London',
-  Frankfurt: 'Europe/Berlin',
-  Tokyo: 'Asia/Tokyo'
+  'San Francisco, United States': 'America/Los_Angeles',
+  'Austin, United States': 'America/Chicago',
+  'Atlanta, United States': 'America/New_York',
+  'London, United Kingdom': 'Europe/London',
+  'Frankfurt, Germany': 'Europe/Berlin',
+  'Tokyo, Japan': 'Asia/Tokyo'
 };
 
 function contestDuplicateConfig(workbook, input) {
@@ -70,12 +70,12 @@ function publishContestDuplicates(workbook, properties, config, expires) {
     const {visible, dismissed} = partitionContestPairs(matches, ignoredKeys);
     writeContestDuplicateReview(workbook, ignored, dismissed, true);
     writeContestDuplicateReview(workbook, review, visible, false);
-    writeContestDuplicateStatus(review, expires, false);
     updateContestDuplicateHighlights(sheets, visible);
     hash = getHash(dismissed.map(contestPairKey));
   }
 
-  writeContestScanTimes(review, new Date(), rebuilt);
+  writeContestScanTimes(review, new Date());
+  writeContestDuplicateStatus(review, expires, false);
   SpreadsheetApp.flush();
   if (hash !== previousHash) properties.setProperty(hashKey, hash);
 }
@@ -130,32 +130,33 @@ function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
 }
 
 function writeContestDuplicateStatus(review, expires, expired) {
-  review.getRange('C1').setValue(expired ? 'Expired' : 'Active');
+  review.getRange('A1').setValue(expired ? '⚪ Disabled' : '🟢 Active');
 }
 
 function contestScanTimeFormula(now) {
   const options = Object.entries(CONTEST_DUP_TIMEZONES).flatMap(([city, timezone]) => [
     '"' + city + '"', '"' + Utilities.formatDate(now, timezone, 'yyyy-MM-dd HH:mm:ss z') + '"'
   ]);
-  return '=SWITCH(D1,' + options.join(',') + ',"Select a city")';
+  return '="Last Scan: "&SWITCH(D1,' + options.join(',') + ',"Select a city")';
 }
 
-function writeContestScanTimes(review, now, rebuilt) {
-  if (rebuilt) {
-    const selector = review.getRange('D1');
+function writeContestScanTimes(review, now) {
+  const selector = review.getRange('D1');
+  const cities = Object.keys(CONTEST_DUP_TIMEZONES);
+  const saved = selector.getDisplayValue();
+  if (!cities.includes(saved)) {
     const oldSelector = review.getRange('E1');
-    const cities = Object.keys(CONTEST_DUP_TIMEZONES);
-    const saved = selector.getDisplayValue();
-    const previous = oldSelector.getDisplayValue();
-    const replacement = {Berlin: 'Frankfurt', Chicago: 'Austin', 'New York': 'Atlanta'}[previous];
-    const city = cities.includes(saved) ? saved
-      : cities.includes(previous) ? previous : replacement || 'Frankfurt';
+    const previous = saved === 'SF' ? 'San Francisco' : saved;
+    const migrated = cities.find(city => city.startsWith(previous + ','));
+    const legacy = {Berlin: 'Frankfurt', Chicago: 'Austin', 'New York': 'Atlanta'};
+    const oldCity = oldSelector.getDisplayValue();
+    const legacyCity = cities.find(city => city.startsWith((legacy[oldCity] || oldCity) + ','));
     selector.setDataValidation(SpreadsheetApp.newDataValidation()
       .requireValueInList(cities, true).setAllowInvalid(false)
-      .setHelpText('Timezone for the last successful scan').build()).setValue(city);
+      .setHelpText('Timezone for the last successful scan').build())
+      .setValue(migrated || legacyCity || 'Frankfurt, Germany');
     oldSelector.clearContent().clearDataValidations();
-    review.getRange('A1').setValue('Last successful scan');
-    review.getRange('C1').clearNote();
+    review.getRange('C1').clearContent().clearNote();
   }
   review.getRange('B1').setFormula(contestScanTimeFormula(now));
 }

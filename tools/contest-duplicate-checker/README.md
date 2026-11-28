@@ -19,7 +19,7 @@ An existing workbook-bound checker must have its old timer stopped before regist
 
 ## Review and dismiss matches
 
-**Duplicate Review** shows **Last successful scan** and **Active** or **Expired**. Choose SF, Austin, Atlanta, London, Frankfurt, or Tokyo in the city dropdown to convert the last scan time immediately. The time follows each city's daylight saving rules. Frankfurt is the default. The effective expiration date is in **Scan Status** in the registry.
+**Duplicate Review** starts with **🟢 Active** or **⚪ Disabled**, followed by **Last Scan** and its timestamp. Choose San Francisco, Austin, Atlanta, London, Frankfurt, or Tokyo by city and country in the dropdown to convert the last scan time immediately. The time follows each city's daylight saving rules. Frankfurt is the default. The effective expiration date is in **Scan Status** in the registry.
 
 Check **Ignore pair** to move a match to **Ignored Matches** on the next scan. Check **Restore pair** there to bring it back. Highlights remain on source cells that still have another visible match. A dismissal applies to the two source cells and their current text. Changing either entry invalidates it.
 
