@@ -182,26 +182,17 @@ test('review selects checked pairs and ignored matches retain only unchecked res
   assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false)), ['b']);
 });
 
-test('scan timestamp advances while the result timestamp keeps its instant when the city changes', () => {
-  const original = '2027-01-20T03:00:00.000Z';
-  let city = 'Chicago';
-  let header;
-  const ranges = {
-    C1: {getNote: () => original},
-    E1: {getDisplayValue: () => city},
-    'A1:C1': {setValues: values => { header = Array.from(values[0]); }},
-  };
-  context.Utilities = {formatDate: (time, zone) => zone + ' ' + time.toISOString()};
-  const sheet = {getRange: address => ranges[address]};
-  context.writeContestScanTimes(sheet, new Date('2027-01-21T03:00:00Z'), false);
-  assert.deepEqual(header, [
-    'Last successful scan', 'America/Chicago 2027-01-21T03:00:00.000Z',
-    'Results last changed: America/Chicago ' + original,
-  ]);
-  city = 'Tokyo';
-  context.writeContestScanTimes(sheet, new Date('2027-01-22T03:00:00Z'), false);
-  assert.deepEqual(header, [
-    'Last successful scan', 'Asia/Tokyo 2027-01-22T03:00:00.000Z',
-    'Results last changed: Asia/Tokyo ' + original,
-  ]);
+test('the scan formula switches cities in the workbook using one scan instant', () => {
+  const instant = '2027-01-20T03:00:00.000Z';
+  const calls = [];
+  context.Utilities = {formatDate(time, zone) {
+    calls.push(zone);
+    assert.equal(time.toISOString(), instant);
+    return zone;
+  }};
+  const formula = context.contestScanTimeFormula(new Date(instant));
+  assert.equal(formula, '=SWITCH(D1,"SF","America/Los_Angeles","Austin","America/Chicago",' +
+    '"Atlanta","America/New_York","London","Europe/London","Frankfurt","Europe/Berlin",' +
+    '"Tokyo","Asia/Tokyo","Select a city")');
+  assert.equal(calls.length, 6);
 });

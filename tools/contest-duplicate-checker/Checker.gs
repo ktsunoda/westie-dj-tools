@@ -1,12 +1,13 @@
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
 const CONTEST_DUP_REVIEW = 'Duplicate Review';
 const CONTEST_DUP_IGNORED = 'Ignored Matches';
-const CONTEST_DUP_OUTPUT_VERSION = 4;
+const CONTEST_DUP_OUTPUT_VERSION = 5;
 const CONTEST_DUP_TIMEZONES = {
-  Berlin: 'Europe/Berlin',
+  SF: 'America/Los_Angeles',
+  Austin: 'America/Chicago',
+  Atlanta: 'America/New_York',
   London: 'Europe/London',
-  Chicago: 'America/Chicago',
-  'New York': 'America/New_York',
+  Frankfurt: 'Europe/Berlin',
   Tokyo: 'Asia/Tokyo'
 };
 
@@ -129,29 +130,34 @@ function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
 }
 
 function writeContestDuplicateStatus(review, expires, expired) {
-  review.getRange('D1').setValue(
-    (expired ? 'Scanning expired on ' : 'Scanning until ') + expires + ' (UTC)');
+  review.getRange('C1').setValue(expired ? 'Expired' : 'Active');
+}
+
+function contestScanTimeFormula(now) {
+  const options = Object.entries(CONTEST_DUP_TIMEZONES).flatMap(([city, timezone]) => [
+    '"' + city + '"', '"' + Utilities.formatDate(now, timezone, 'yyyy-MM-dd HH:mm:ss z') + '"'
+  ]);
+  return '=SWITCH(D1,' + options.join(',') + ',"Select a city")';
 }
 
 function writeContestScanTimes(review, now, rebuilt) {
-  const results = review.getRange('C1');
-  const saved = new Date(results.getNote());
-  const updated = rebuilt || !Number.isFinite(saved.getTime()) ? now : saved;
-  const selector = review.getRange('E1');
-  const selected = selector.getDisplayValue();
-  const city = Object.prototype.hasOwnProperty.call(CONTEST_DUP_TIMEZONES, selected) ? selected : 'Berlin';
-  if (rebuilt || city !== selected) {
+  if (rebuilt) {
+    const selector = review.getRange('D1');
+    const oldSelector = review.getRange('E1');
+    const cities = Object.keys(CONTEST_DUP_TIMEZONES);
+    const saved = selector.getDisplayValue();
+    const previous = oldSelector.getDisplayValue();
+    const replacement = {Berlin: 'Frankfurt', Chicago: 'Austin', 'New York': 'Atlanta'}[previous];
+    const city = cities.includes(saved) ? saved
+      : cities.includes(previous) ? previous : replacement || 'Frankfurt';
     selector.setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList(Object.keys(CONTEST_DUP_TIMEZONES), true)
-      .setAllowInvalid(false).setHelpText('Timezone for the scan timestamps').build());
-    if (city !== selected) selector.setValue(city);
-    review.getRange('F1').clearContent();
+      .requireValueInList(cities, true).setAllowInvalid(false)
+      .setHelpText('Timezone for the last successful scan').build()).setValue(city);
+    oldSelector.clearContent().clearDataValidations();
+    review.getRange('A1').setValue('Last successful scan');
+    review.getRange('C1').clearNote();
   }
-  const format = date => Utilities.formatDate(date, CONTEST_DUP_TIMEZONES[city], 'yyyy-MM-dd HH:mm:ss z');
-  review.getRange('A1:C1').setValues([[
-    'Last successful scan', format(now), 'Results last changed: ' + format(updated)
-  ]]);
-  if (rebuilt || !Number.isFinite(saved.getTime())) results.setNote(updated.toISOString());
+  review.getRange('B1').setFormula(contestScanTimeFormula(now));
 }
 
 function writeContestDuplicateReview(workbook, review, matches, ignored) {
