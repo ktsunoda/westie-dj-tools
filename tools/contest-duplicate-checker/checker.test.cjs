@@ -191,7 +191,7 @@ test('the scan formula switches cities in the workbook using one scan instant', 
     return zone;
   }};
   const formula = context.contestScanTimeFormula(new Date(instant));
-  assert.equal(formula, '="Last Scan: "&SWITCH(D1,"San Francisco, United States","America/Los_Angeles",' +
+  assert.equal(formula, '="Last Scan (every min): "&SWITCH(C1,"San Francisco, United States","America/Los_Angeles",' +
     '"Austin, United States","America/Chicago","Atlanta, United States","America/New_York",' +
     '"London, United Kingdom","Europe/London","Frankfurt, Germany","Europe/Berlin",' +
     '"Tokyo, Japan","Asia/Tokyo","Select a city")');

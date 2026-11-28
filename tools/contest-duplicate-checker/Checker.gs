@@ -130,33 +130,29 @@ function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
 }
 
 function writeContestDuplicateStatus(review, expires, expired) {
-  review.getRange('A1').setValue(expired ? '🔴 Disabled' : '🟢 Active');
+  review.getRange('A1').setValue(expired ? '🔴 Disabled' : '🟢 Active').setFontWeight('bold');
 }
 
 function contestScanTimeFormula(now) {
   const options = Object.entries(CONTEST_DUP_TIMEZONES).flatMap(([city, timezone]) => [
     '"' + city + '"', '"' + Utilities.formatDate(now, timezone, 'yyyy-MM-dd HH:mm:ss z') + '"'
   ]);
-  return '="Last Scan: "&SWITCH(D1,' + options.join(',') + ',"Select a city")';
+  return '="Last Scan (every min): "&SWITCH(C1,' + options.join(',') + ',"Select a city")';
 }
 
 function writeContestScanTimes(review, now) {
-  const selector = review.getRange('D1');
+  const selector = review.getRange('C1');
   const cities = Object.keys(CONTEST_DUP_TIMEZONES);
-  const saved = selector.getDisplayValue();
-  if (!cities.includes(saved)) {
-    const oldSelector = review.getRange('E1');
-    const previous = saved === 'SF' ? 'San Francisco' : saved;
-    const migrated = cities.find(city => city.startsWith(previous + ','));
-    const legacy = {Berlin: 'Frankfurt', Chicago: 'Austin', 'New York': 'Atlanta'};
-    const oldCity = oldSelector.getDisplayValue();
-    const legacyCity = cities.find(city => city.startsWith((legacy[oldCity] || oldCity) + ','));
-    selector.setDataValidation(SpreadsheetApp.newDataValidation()
+  if (!cities.includes(selector.getDisplayValue())) {
+    const oldSelector = review.getRange('D1:E1');
+    const legacy = {SF: 'San Francisco', Berlin: 'Frankfurt', Chicago: 'Austin', 'New York': 'Atlanta'};
+    const migrated = oldSelector.getDisplayValues()[0].map(value =>
+      cities.find(city => city === value || city.startsWith((legacy[value] || value) + ',')));
+    selector.clearNote().setDataValidation(SpreadsheetApp.newDataValidation()
       .requireValueInList(cities, true).setAllowInvalid(false)
       .setHelpText('Timezone for the last successful scan').build())
-      .setValue(migrated || legacyCity || 'Frankfurt, Germany');
+      .setValue(migrated.find(Boolean) || 'Frankfurt, Germany');
     oldSelector.clearContent().clearDataValidations();
-    review.getRange('C1').clearContent().clearNote();
   }
   review.getRange('B1').setFormula(contestScanTimeFormula(now));
 }
