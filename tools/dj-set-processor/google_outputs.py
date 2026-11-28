@@ -4,7 +4,8 @@ from datetime import date
 import re
 from secrets import randbelow
 
-DRIVE = "https://www.googleapis.com/drive/v3/files"
+from shared.google_drive import DRIVE_FILES_URL, download_text, iter_folder_files
+
 SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 HEADERS = [
     "Artist", "Song", "Duration", "Date", "Venue", "Event Type", "City",
@@ -19,35 +20,22 @@ class DriveFolder:
         self.session = session
         self.folder_id = folder_id
 
+    def _get(self, url, **kwargs):
+        response = self.session.get(url, **kwargs)
+        response.raise_for_status()
+        return response
+
     def files(self):
-        params = {
-            "q": f"'{self.folder_id}' in parents and trashed = false",
-            "fields": "nextPageToken,files(id,name,mimeType)",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-        }
-        while True:
-            response = self.session.get(DRIVE, params=params, timeout=30)
-            response.raise_for_status()
-            page = response.json()
-            for item in page["files"]:
-                if not item["mimeType"].startswith("application/vnd.google-apps."):
-                    yield item["id"], item["name"]
-            if "nextPageToken" not in page:
-                return
-            params["pageToken"] = page["nextPageToken"]
+        for item in iter_folder_files(self._get, self.folder_id, "id,name,mimeType"):
+            if not item["mimeType"].startswith("application/vnd.google-apps."):
+                yield item["id"], item["name"]
 
     def download(self, file_id):
-        response = self.session.get(
-            f"{DRIVE}/{file_id}", params={"alt": "media", "supportsAllDrives": "true"},
-            timeout=30,
-        )
-        response.raise_for_status()
-        return response.content.decode("utf-8-sig")
+        return download_text(self._get, file_id)
 
     def rename(self, file_id, name):
         response = self.session.patch(
-            f"{DRIVE}/{file_id}", params={"supportsAllDrives": "true", "fields": "name"},
+            f"{DRIVE_FILES_URL}/{file_id}", params={"supportsAllDrives": "true", "fields": "name"},
             json={"name": name}, timeout=30,
         )
         response.raise_for_status()

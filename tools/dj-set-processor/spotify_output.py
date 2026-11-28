@@ -5,7 +5,7 @@ import os
 from functools import partial
 
 from shared.spotify import find_track
-from shared.spotify.client import is_invalid_grant, refresh_access_token, request_spotify
+from shared.spotify.client import is_invalid_grant, playlist_item_batches, refresh_access_token, request_spotify
 
 LOGGER = logging.getLogger(__name__)
 SETTINGS = ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN")
@@ -83,6 +83,6 @@ class SpotifyPlaylist:
             json={"name": name, "public": False, "description": ""},
         )
         path = f"/playlists/{result['id']}/items"
-        for start in range(0, len(uris), 100):
-            self.api("POST", path, token, json={"uris": uris[start:start + 100]})["snapshot_id"]
+        for batch in playlist_item_batches(uris):
+            self.api("POST", path, token, json={"uris": batch})["snapshot_id"]
         LOGGER.info("Spotify playlist created (%s added, %s unmatched)", len(uris), unmatched)

@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from spotify_output import SETTINGS, SpotifyPlaylist
-from virtualdj import parse_m3u
+from shared.virtualdj import parse_m3u
 from workflow import parse_filename
 
 

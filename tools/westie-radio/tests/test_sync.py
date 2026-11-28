@@ -2,7 +2,7 @@ from copy import deepcopy
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from virtualdj import parse_m3u
+from shared.virtualdj import parse_m3u
 from westie_radio import Drive, HttpError, Spotify, SyncError, request, sync
 
 

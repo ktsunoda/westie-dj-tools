@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from shared.spotify import TrackOverrides, find_track
-from shared.spotify.client import refresh_access_token, request_spotify
+from shared.spotify.client import playlist_item_batches, refresh_access_token, request_spotify
 
 DIVISIONS = {
     "Newcomer": ("newcomer",),
@@ -169,9 +169,9 @@ class Spotify:
         return find_track(api, artist, search_title, "", duration_ms=duration_ms)
 
     def add(self, playlist, tracks):
-        for start in range(0, len(tracks), 100):
+        for batch in playlist_item_batches(tracks):
             self.request("POST", f"playlists/{playlist}/items", "Spotify playlist append",
-                         json={"uris": tracks[start:start + 100]})
+                         json={"uris": batch})
 
 
 def read_counters(state_rows):

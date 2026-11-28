@@ -9,13 +9,13 @@ from collections import Counter
 from datetime import datetime
 from functools import partial
 
+from shared.google_drive import download_text, iter_folder_files
 from shared.spotify import TrackOverrides, find_track
 from shared.spotify.client import is_invalid_grant, refresh_access_token, request_spotify
-from virtualdj import parse_m3u
+from shared.virtualdj import parse_m3u
 
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)
-DRIVE = "https://www.googleapis.com/drive/v3/files"
 LIMIT = 200
 
 
@@ -55,34 +55,19 @@ class Drive:
     def histories(self):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.folder):
             raise SyncError("Invalid history folder ID")
-        params = {
-            "q": f"'{self.folder}' in parents and trashed = false",
-            "fields": "nextPageToken,files(id,name,modifiedTime,mimeType,resourceKey)",
-            "pageSize": 1000,
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-        }
-        files = []
-        while True:
-            page = request(self.reader, "Drive", "GET", DRIVE, params=params).json()
-            files.extend(
-                item for item in page["files"]
-                if HISTORY_NAME.fullmatch(item["name"])
-                and not item["mimeType"].startswith("application/vnd.google-apps.")
-            )
-            if not page.get("nextPageToken"):
-                return files
-            params["pageToken"] = page["nextPageToken"]
+        get = partial(request, self.reader, "Drive", "GET")
+        files = iter_folder_files(
+            get, self.folder, "id,name,modifiedTime,mimeType,resourceKey", page_size=1000,
+        )
+        return [
+            item for item in files
+            if HISTORY_NAME.fullmatch(item["name"])
+            and not item["mimeType"].startswith("application/vnd.google-apps.")
+        ]
 
     def download(self, item):
-        file_id = item["id"]
-        key = item.get("resourceKey")
-        headers = {"X-Goog-Drive-Resource-Keys": f"{file_id}/{key}"} if key else {}
-        response = request(
-            self.reader, "Drive", "GET", f"{DRIVE}/{file_id}",
-            params={"alt": "media", "supportsAllDrives": "true"}, headers=headers,
-        )
-        return response.content.decode("utf-8-sig")
+        get = partial(request, self.reader, "Drive", "GET")
+        return download_text(get, item["id"], resource_key=item.get("resourceKey"))
 
     def load(self):
         return json.loads(self.download({"id": self.checkpoint}))
