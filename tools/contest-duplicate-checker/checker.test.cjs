@@ -178,7 +178,7 @@ test('review selects checked pairs and ignored matches retain only unchecked res
     getLastRow: () => 6,
     getRange: () => ({
       getNotes: () => [[''], ['b'], [''], ['d']],
-      getValues: () => [[true, 'a'], ['FALSE', ''], [true, ''], [false, 'd-new']],
+      getValues: () => [['Yes', 'a'], ['FALSE', ''], [true, ''], ['No', 'd-new']],
     }),
   };
   assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, true)), ['a']);
@@ -328,12 +328,12 @@ test('recognizes the Africa cover through its base title and a whole shared arti
   assert.equal(pairs[0].length, 3);
 });
 
-test('requires a shared complete artist and preserves title parentheses', () => {
+test('requires a shared complete artist and allows parenthetical variants', () => {
   assert.deepEqual(matches('Toto & Tyler Ward - Africa [Radio Edit]', 'Africa - Lisa Cimorelli & Tyler Ward'), [
     [0, 1, 'Possible duplicate'],
   ]);
   assert.deepEqual(matches('Africa - Totoro & Tyler Ward', 'Africa - Toto'), []);
-  assert.deepEqual(matches('Sweet Dreams (Are Made of This) - Eurythmics', 'Sweet Dreams - Eurythmics'), []);
+  assert.deepEqual(matches('Sweet Dreams (Are Made of This) - Eurythmics', 'Sweet Dreams - Eurythmics'), [[0, 1, 'Possible duplicate']]);
   assert.deepEqual(matches('Africa - Toto & Tyler Ward', 'Rosanna - Toto'), []);
 });
 
@@ -348,4 +348,14 @@ test('matches one-sided hyphens and the original bare-hyphen Stripped variant', 
   }
   assert.deepEqual(matches('99 - Test -Jay-Z', 'Jay-Z - Test'), [[0, 1, 'Likely duplicate']]);
   assert.deepEqual(matches('Billy Raffoul-Never Be Without Love'), []);
+});
+
+test('ignores arbitrary balanced annotations for possible matches, including embedded separators', () => {
+  assert.deepEqual(matches('Africa (Intro [Tape - A]) - Toto', 'Toto - Africa [Bonus]'), [
+    [0, 1, 'Possible duplicate'],
+  ]);
+  assert.deepEqual(matches('Africa (Intro [Tape - A]) - Toto', 'Toto - Africa (Intro [Tape - A])'), [
+    [0, 1, 'Likely duplicate'],
+  ]);
+  assert.deepEqual(matches('Africa (Intro) - Toto', 'Africa [Bonus] - Tyler Ward'), []);
 });

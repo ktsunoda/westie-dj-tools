@@ -5,7 +5,7 @@ const CONTEST_DUP_LEGACY_TABS = {
   [CONTEST_DUP_REVIEW]: 'Duplicate Review',
   [CONTEST_DUP_IGNORED]: 'Ignored Matches'
 };
-const CONTEST_DUP_OUTPUT_VERSION = 11;
+const CONTEST_DUP_OUTPUT_VERSION = 12;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -108,9 +108,8 @@ function readContestPairDecisions(sheet, checked, firstRow = 3) {
     value === 'TRUE' || value === 'FALSE')) ? sheet.getRange(firstRow, 4, count).getNotes() : [];
   return rows.flatMap(([value, key], index) => {
     const legacyKey = legacyNotes[index]?.[0];
-    const decision = typeof value === 'boolean' ? value
-      : legacyKey && value === 'TRUE' ? true
-      : legacyKey && value === 'FALSE' ? false : null;
+    const decision = [true, 'TRUE', 'Yes'].includes(value) ? true
+      : [false, 'FALSE', 'No'].includes(value) ? false : null;
     return decision === checked && (key || legacyKey) ? [key || legacyKey] : [];
   });
 }
@@ -215,10 +214,9 @@ function writeContestDuplicateReview(workbook, review, matches, ignored) {
   review.getRange(firstMatchRow, 4, checkboxRows, 2).clearContent();
   review.getRange(firstMatchRow, 4, checkboxRows).clearDataValidations().clearNote();
   if (matches.length) {
-    review.getRange(firstMatchRow, 4, matches.length, 2)
-      .setValues(matches.map(match => [false, contestPairKey(match)]));
-    review.getRange(firstMatchRow, 4, matches.length).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
+    review.getRange(firstMatchRow, 5, matches.length)
+      .setValues(matches.map(match => [contestPairKey(match)]));
+    review.getRange(firstMatchRow, 4, matches.length).insertCheckboxes('Yes', 'No');
   }
   review.getRange(firstMatchRow, 1, rows.length - 1, 3)
     .setFontWeight('normal').setWrap(true).setVerticalAlignment('top');
