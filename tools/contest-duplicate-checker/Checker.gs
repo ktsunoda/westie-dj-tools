@@ -1,6 +1,6 @@
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
 const CONTEST_DUP_REVIEW = 'Duplicate Review';
-const CONTEST_DUP_OUTPUT_VERSION = 1;
+const CONTEST_DUP_OUTPUT_VERSION = 2;
 
 function contestDuplicateConfig(workbook, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).length) {
@@ -90,10 +90,14 @@ function writeContestDuplicateStatus(review, expires, expired) {
 
 function writeContestDuplicateReview(workbook, review, matches) {
   const plain = text => SpreadsheetApp.newRichTextValue().setText(text).build();
-  const linked = entry => SpreadsheetApp.newRichTextValue()
-    .setText(entry.name + '!' + entry.cell + ' — ' + entry.text)
-    .setLinkUrl(workbook.getUrl().split('#')[0] + '#gid=' + entry.sheetId + '&range=' + entry.cell)
-    .build();
+  const linked = entry => {
+    const location = entry.name + '!' + entry.cell;
+    const url = workbook.getUrl().split('#')[0] + '#gid=' + entry.sheetId + '&range=' + entry.cell;
+    return SpreadsheetApp.newRichTextValue()
+      .setText(entry.text + '\n' + location)
+      .setLinkUrl(entry.text.length + 1, entry.text.length + 1 + location.length, url)
+      .build();
+  };
   const rows = [
     [plain('Duplicate Review'), plain('Results refreshed'), plain(new Date().toISOString())],
     [plain('Match'), plain('First use'), plain('Other use')],
@@ -104,6 +108,10 @@ function writeContestDuplicateReview(workbook, review, matches) {
   const capacity = review.getMaxRows();
   if (rows.length > capacity) review.insertRowsAfter(capacity, rows.length - capacity);
   review.getRange(1, 1, rows.length, 3).setRichTextValues(rows);
+  review.getRange(2, 1, 1, 3).setFontWeight('bold');
+  review.getRange(3, 1, rows.length - 2, 3).setWrap(true).setVerticalAlignment('top');
+  SpreadsheetApp.flush();
+  review.autoResizeRows(3, rows.length - 2);
   if (oldRows > rows.length) review.getRange(rows.length + 1, 1, oldRows - rows.length, 3).clearContent();
 }
 
