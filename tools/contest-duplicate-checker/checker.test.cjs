@@ -319,3 +319,20 @@ test('a first scan creates both review tabs with their final layout and empty st
   assert.equal(ignored.get('1:1')[1][0], 'No ignored matches');
   assert.equal(ignored.get('1:4'), 'Unignore');
 });
+
+test('recognizes the Africa cover through its base title and a whole shared artist', () => {
+  const first = '89 - Africa (Piano Acoustic Cover) - Toto, Tyler Ward & Lisa Cimorelli';
+  const second = 'africa - toto';
+  assert.deepEqual(matches(first, second), [[0, 1, 'Possible duplicate']]);
+  const pairs = context.findContestMatches([{text: first}, {text: second}]);
+  assert.equal(pairs[0][3], 'Same base title, shared artist: Toto');
+});
+
+test('requires a shared complete artist and preserves title parentheses', () => {
+  assert.deepEqual(matches('Toto & Tyler Ward - Africa [Radio Edit]', 'Africa - Lisa Cimorelli & Tyler Ward'), [
+    [0, 1, 'Possible duplicate'],
+  ]);
+  assert.deepEqual(matches('Africa - Totoro & Tyler Ward', 'Africa - Toto'), []);
+  assert.deepEqual(matches('Sweet Dreams (Are Made of This) - Eurythmics', 'Sweet Dreams - Eurythmics'), []);
+  assert.deepEqual(matches('Africa - Toto & Tyler Ward', 'Rosanna - Toto'), []);
+});

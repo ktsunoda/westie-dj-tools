@@ -39,6 +39,6 @@ Save the updated files in the **registry workbook's Apps Script project**. The e
 
 ## Matching and tests
 
-The checker compares normalized artist and title in either order. It handles leading BPM, case, accents, and common punctuation. It flags close typos and recognized version-label changes when the other field matches. Entries need two recognizable fields separated by a spaced hyphen, an en or em dash, or a pipe.
+The checker compares normalized artist and title in either order. It handles leading BPM, case, accents, and common punctuation. It flags close typos and recognized version-label changes when the other field matches. A shared complete artist name and the same base title also produce a possible match, with the shared artist shown in the review. Entries need two recognizable fields separated by a spaced hyphen, an en or em dash, or a pipe.
 
 Run `node --test tools/contest-duplicate-checker/checker.test.cjs`. For a live pilot, use a contest workbook copy. Add and clear a reversed duplicate, try a bulk paste and simultaneous edits, and verify one timer and a successful time-driven scan.

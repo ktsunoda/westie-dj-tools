@@ -14,9 +14,19 @@ function parseContestSong(text) {
   const fields = parts.map(normalizeContestPart);
   if (fields.some(field => !field)) return null;
   const baseFields = parts.map(part => normalizeContestPart(
-    part.replace(/\s*[([][^()[\]]*\b(?:remix|edit|version|mix|unplugged|acoustic|live|radio)\b[^()[\]]*[)\]]\s*$/i, '')
+    part.replace(/\s*[([][^()[\]]*\b(?:remix|edit|version|mix|unplugged|acoustic|live|radio|cover)\b[^()[\]]*[)\]]\s*$/i, '')
   ));
-  return {fields, baseFields, key: JSON.stringify([...fields].sort())};
+  const titleArtists = new Map();
+  // Entries can be title-first or artist-first, so index both interpretations.
+  for (const [index, title] of baseFields.entries()) {
+    if (!title) continue;
+    const credits = parts[1 - index].split(/\s*[,;]\s*|\s+(?:&|feat\.?|ft\.?|featuring)\s+/i);
+    for (const credit of credits) {
+      const artist = normalizeContestPart(credit);
+      if (artist) titleArtists.set(JSON.stringify([title, artist]), credit.trim());
+    }
+  }
+  return {fields, baseFields, titleArtists, key: JSON.stringify([...fields].sort())};
 }
 
 function contestSingleEdit(left, right) {
@@ -37,6 +47,7 @@ function contestSingleEdit(left, right) {
 function findContestMatches(entries) {
   const byKey = new Map();
   const byField = new Map();
+  const byTitleArtist = new Map();
   const matches = [];
   for (const entry of entries) {
     const song = parseContestSong(entry.text);
@@ -48,8 +59,18 @@ function findContestMatches(entries) {
       matches.push([exact, current, 'Likely duplicate']);
       continue;
     }
-    const candidates = new Set(song.fields.flatMap(field => byField.get(field) || []));
-    for (const previous of candidates) {
+    const candidates = new Map(song.fields.flatMap(field => byField.get(field) || [])
+      .map(previous => [previous, '']));
+    for (const key of song.titleArtists.keys()) {
+      for (const previous of byTitleArtist.get(key) || []) {
+        if (!candidates.get(previous)) candidates.set(previous, previous.titleArtists.get(key));
+      }
+    }
+    for (const [previous, sharedArtist] of candidates) {
+      if (sharedArtist) {
+        matches.push([previous, current, 'Possible duplicate', 'Same base title, shared artist: ' + sharedArtist]);
+        continue;
+      }
       const matchesOtherField = song.fields.some((field, index) => {
         const shared = previous.fields.indexOf(field);
         if (shared < 0) return false;
@@ -62,6 +83,10 @@ function findContestMatches(entries) {
     }
     // Index one representative per exact group for fuzzy comparisons.
     byKey.set(song.key, current);
+    for (const key of song.titleArtists.keys()) {
+      if (!byTitleArtist.has(key)) byTitleArtist.set(key, []);
+      byTitleArtist.get(key).push(current);
+    }
     for (const field of new Set(song.fields)) {
       if (!byField.has(field)) byField.set(field, []);
       byField.get(field).push(current);
