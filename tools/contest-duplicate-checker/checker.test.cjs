@@ -175,11 +175,14 @@ test('ignoring one pair preserves other matches and an edited entry invalidates 
 
 test('review selects checked pairs and ignored matches retain only unchecked restores', () => {
   const sheet = {
-    getLastRow: () => 5,
-    getRange: () => ({getNotes: () => [['a'], ['b'], ['']], getValues: () => [[true], [false], [true]]}),
+    getLastRow: () => 6,
+    getRange: () => ({
+      getNotes: () => [[''], ['b'], [''], ['d']],
+      getValues: () => [[true, 'a'], ['FALSE', ''], [true, ''], [false, 'd-new']],
+    }),
   };
   assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, true)), ['a']);
-  assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false)), ['b']);
+  assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false)), ['b', 'd-new']);
 });
 
 test('the scan formula switches cities in the workbook using one scan instant', () => {

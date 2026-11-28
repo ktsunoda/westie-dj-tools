@@ -5,7 +5,7 @@ const CONTEST_DUP_LEGACY_TABS = {
   [CONTEST_DUP_REVIEW]: 'Duplicate Review',
   [CONTEST_DUP_IGNORED]: 'Ignored Matches'
 };
-const CONTEST_DUP_OUTPUT_VERSION = 7;
+const CONTEST_DUP_OUTPUT_VERSION = 8;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -102,10 +102,16 @@ function partitionContestPairs(matches, ignoredKeys) {
 function readContestPairDecisions(sheet, checked) {
   const count = sheet.getLastRow() - 2;
   if (count <= 0) return [];
-  const controls = sheet.getRange(3, 4, count);
-  const notes = controls.getNotes();
-  return controls.getValues().flatMap(([value], index) =>
-    value === checked && notes[index][0] ? [notes[index][0]] : []);
+  const rows = sheet.getRange(3, 4, count, 2).getValues();
+  const legacyNotes = rows.some(([value, key]) => !key && (typeof value === 'boolean' ||
+    value === 'TRUE' || value === 'FALSE')) ? sheet.getRange(3, 4, count).getNotes() : [];
+  return rows.flatMap(([value, key], index) => {
+    const legacyKey = legacyNotes[index]?.[0];
+    const decision = typeof value === 'boolean' ? value
+      : legacyKey && value === 'TRUE' ? true
+      : legacyKey && value === 'FALSE' ? false : null;
+    return decision === checked && (key || legacyKey) ? [key || legacyKey] : [];
+  });
 }
 
 function contestColumnLabel(column) {
@@ -200,12 +206,14 @@ function writeContestDuplicateReview(workbook, review, matches, ignored) {
   review.getRange('D2').setValue(ignored ? 'Unignore' : 'Ignore');
   review.getRange(2, 1, 1, 4).setFontWeight('bold');
   review.setColumnWidth(4, 80);
-  if (!ignored) review.setColumnWidth(5, 150);
-  const controls = review.getRange(3, 4, Math.max(1, matches.length, oldRows - 2));
-  controls.clearContent().clearDataValidations().clearNote();
+  review.hideColumns(5);
+  const checkboxRows = Math.max(1, matches.length, oldRows - 2);
+  review.getRange(3, 4, checkboxRows, 2).clearContent();
+  review.getRange(3, 4, checkboxRows).clearDataValidations().clearNote();
   if (matches.length) {
-    review.getRange(3, 4, matches.length).insertCheckboxes()
-      .setNotes(matches.map(match => [contestPairKey(match)]));
+    review.getRange(3, 4, matches.length, 2).setValues(matches.map(match => [false, contestPairKey(match)]));
+    review.getRange(3, 4, matches.length).setDataValidation(
+      SpreadsheetApp.newDataValidation().requireCheckbox().setAllowInvalid(false).build());
   }
   review.getRange(3, 1, rows.length - 1, 3).setWrap(true).setVerticalAlignment('top');
   SpreadsheetApp.flush();
