@@ -1,7 +1,11 @@
 const CONTEST_DUP_MARKER = 'westie-dj-tools contest duplicate checker';
-const CONTEST_DUP_REVIEW = 'Duplicate Review';
-const CONTEST_DUP_IGNORED = 'Ignored Matches';
-const CONTEST_DUP_OUTPUT_VERSION = 6;
+const CONTEST_DUP_REVIEW = 'Review Dups';
+const CONTEST_DUP_IGNORED = 'Ignored Dups';
+const CONTEST_DUP_LEGACY_TABS = {
+  [CONTEST_DUP_REVIEW]: 'Duplicate Review',
+  [CONTEST_DUP_IGNORED]: 'Ignored Matches'
+};
+const CONTEST_DUP_OUTPUT_VERSION = 7;
 const CONTEST_DUP_TIMEZONES = {
   'San Francisco, United States': 'America/Los_Angeles',
   'Austin, United States': 'America/Chicago',
@@ -71,6 +75,7 @@ function publishContestDuplicates(workbook, properties, config, expires) {
     writeContestDuplicateReview(workbook, ignored, dismissed, true);
     writeContestDuplicateReview(workbook, review, visible, false);
     updateContestDuplicateHighlights(sheets, visible);
+    orderContestDuplicateTabs(workbook, review, ignored);
     hash = getHash(dismissed.map(contestPairKey));
   }
 
@@ -114,12 +119,15 @@ function contestColumnLabel(column) {
 }
 
 function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
-  const existing = workbook.getSheetByName(name);
+  const current = workbook.getSheetByName(name);
+  const existing = current || workbook.getSheetByName(CONTEST_DUP_LEGACY_TABS[name]);
   if (existing) {
     if (!existing.getDeveloperMetadata().some(metadata => metadata.getKey() === CONTEST_DUP_MARKER)) {
-      throw new Error('A tab named ' + name + ' already exists. Rename it before setup.');
+      if (current) throw new Error('A tab named ' + name + ' already exists. Rename it before setup.');
+    } else {
+      if (!current) existing.setName(name);
+      return existing;
     }
-    return existing;
   }
   const review = workbook.insertSheet(name);
   review.addDeveloperMetadata(CONTEST_DUP_MARKER);
@@ -127,6 +135,22 @@ function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
   review.setColumnWidth(1, 160);
   review.setColumnWidths(2, 2, 420);
   return review;
+}
+
+function orderContestDuplicateTabs(workbook, review, ignored) {
+  const last = workbook.getNumSheets();
+  if (review.getIndex() === last - 1 && ignored.getIndex() === last) return;
+  const active = workbook.getActiveSheet();
+  try {
+    workbook.setActiveSheet(ignored);
+    workbook.moveActiveSheet(last);
+    if (review.getIndex() !== last - 1) {
+      workbook.setActiveSheet(review);
+      workbook.moveActiveSheet(last - 1);
+    }
+  } finally {
+    workbook.setActiveSheet(active);
+  }
 }
 
 function writeContestDuplicateStatus(review, expires, expired) {

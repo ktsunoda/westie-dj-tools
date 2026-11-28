@@ -197,3 +197,22 @@ test('the scan formula switches cities in the workbook using one scan instant', 
     '"Tokyo, Japan","Asia/Tokyo","Select a city")');
   assert.equal(calls.length, 6);
 });
+
+test('review tabs move to the end in order and preserve the active tab', () => {
+  let active;
+  const names = ['Contest Music', 'Ignored Dups', 'Review Dups', 'Template'];
+  const tabs = names.map(name => ({name, getIndex: () => names.indexOf(name) + 1}));
+  active = tabs[0];
+  const workbook = {
+    getNumSheets: () => names.length,
+    getActiveSheet: () => active,
+    setActiveSheet: sheet => { active = sheet; },
+    moveActiveSheet(index) {
+      names.splice(names.indexOf(active.name), 1);
+      names.splice(index - 1, 0, active.name);
+    },
+  };
+  context.orderContestDuplicateTabs(workbook, tabs[2], tabs[1]);
+  assert.deepEqual(names, ['Contest Music', 'Template', 'Review Dups', 'Ignored Dups']);
+  assert.equal(active, tabs[0]);
+});

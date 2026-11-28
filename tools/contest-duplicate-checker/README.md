@@ -1,6 +1,6 @@
 # Contest Duplicate Checker
 
-One Google-hosted Apps Script project scans the song ranges registered in a private control workbook. Each contest workbook gets its own **Duplicate Review** tab and source-cell highlights. The timer scans about once a minute, subject to Google's scheduling and runtime limits.
+One Google-hosted Apps Script project scans the song ranges registered in a private control workbook. Each contest workbook gets its own **Review Dups** tab and source-cell highlights. The final two tabs are **Review Dups**, then **Ignored Dups**. Existing checker tabs are renamed in place. The timer scans about once a minute, subject to Google's scheduling and runtime limits.
 
 ## Set up the shared project once
 
@@ -13,15 +13,15 @@ One Google-hosted Apps Script project scans the song ranges registered in a priv
 
 1. Open the target workbook and find the bounded song ranges across its contest columns. Exclude template and restricted tabs unless explicitly requested. Include room for planned pastes.
 2. Add or update its row on **Registered Workbooks**. Put the workbook URL in column A and the tab-to-range JSON in column B, for example `{"Contest Music":["A6:O100"]}`. Leave column C blank for the default expiration. Find existing rows by spreadsheet ID, which is the same across tab URLs. Use one row per workbook.
-3. Run **Duplicate Check → Scan now** in the registry or wait for the shared timer. Check the contest workbook's **Duplicate Review** tab for matches, a refresh timestamp, and the scan expiration. Check a source highlight when a match exists. Use **Apps Script → Executions** in the registry to verify a scheduled run or investigate errors. Share the review tab link and covered ranges.
+3. Run **Duplicate Check → Scan now** in the registry or wait for the shared timer. Check the contest workbook's **Review Dups** tab for matches, the last scan time, and the active or disabled status. Check a source highlight when a match exists. Use **Apps Script → Executions** in the registry to verify a scheduled run or investigate errors. Share the review tab link and covered ranges.
 
 An existing workbook-bound checker must have its old timer stopped before registering the workbook here. If it never completed authorization and setup, it has no timer to stop. The shared checker can use an existing review tab created by the older checker.
 
 ## Review and dismiss matches
 
-**Duplicate Review** starts with **🟢 Active** or **🔴 Disabled**, followed by **Last Scan (every min)** and its timestamp. In the adjacent city dropdown, choose San Francisco, Austin, Atlanta, London, Frankfurt, or Tokyo by city and country to convert the last scan time immediately. The time follows each city's daylight saving rules. Frankfurt is the default. The effective expiration date is in **Scan Status** in the registry.
+**Review Dups** starts with **🟢 Active** or **🔴 Disabled**, followed by **Last Scan (every min)** and its timestamp. In the adjacent city dropdown, choose San Francisco, Austin, Atlanta, London, Frankfurt, or Tokyo by city and country to convert the last scan time immediately. The time follows each city's daylight saving rules. Frankfurt is the default. The effective expiration date is in **Scan Status** in the registry.
 
-Check **Ignore** to move a match to **Ignored Matches** on the next scan. Check **Unignore** there to bring it back. Highlights remain on source cells that still have another visible match. A dismissal applies to the two source cells and their current text. Changing either entry invalidates it.
+Check **Ignore** to move a match to **Ignored Dups** on the next scan. Check **Unignore** there to bring it back. Highlights remain on source cells that still have another visible match. A dismissal applies to the two source cells and their current text. Changing either entry invalidates it.
 
 ## Track scans in the registry
 
