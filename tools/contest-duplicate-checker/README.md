@@ -1,6 +1,6 @@
 # Contest Duplicate Checker
 
-One Google-hosted Apps Script project scans the song ranges registered in a private control workbook. Each contest workbook gets its own **Review Dups** tab and source-cell highlights. The final two tabs are **Review Dups**, then **Ignored Dups**. Existing checker tabs are renamed in place. The timer scans about once a minute, subject to Google's scheduling and runtime limits.
+One Google-hosted Apps Script project scans the song ranges registered in a private control workbook. Each contest workbook gets its own **Review Dups** tab and source-cell highlights. The first scan creates **Review Dups** and **Ignored Dups** as the final two tabs, in that order. **Ignored Dups** starts with the column headings in row 1. Existing checker tabs are renamed in place. The timer scans about once a minute, subject to Google's scheduling and runtime limits.
 
 ## Set up the shared project once
 

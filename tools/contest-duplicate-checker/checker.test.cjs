@@ -230,3 +230,92 @@ test('ignored pair decisions can be read directly below the first-row header', (
   };
   assert.deepEqual(Array.from(context.readContestPairDecisions(sheet, false, 2)), ['ignored-pair']);
 });
+
+test('a first scan creates both review tabs with their final layout and empty states', () => {
+  const isolated = vm.createContext({});
+  for (const file of ['Matching.gs', 'Checker.gs']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), isolated, {filename: file});
+  }
+  const tabs = new Map([['Contest Music', {getSheetId: () => 1, getConditionalFormatRules: () => []}]]);
+  const grid = new Map();
+  const frozen = new Map();
+  const stored = new Map();
+  const builder = (value = '') => ({
+    setText: text => builder(text),
+    build: () => value,
+    requireValueInList: () => builder(),
+    setAllowInvalid: () => builder(),
+    setHelpText: () => builder(),
+  });
+  isolated.SpreadsheetApp = {
+    newRichTextValue: () => builder(),
+    newDataValidation: () => builder(),
+    flush() {},
+  };
+  isolated.Utilities = {
+    DigestAlgorithm: {SHA_256: 'sha256'},
+    computeDigest: () => 'new-hash',
+    base64Encode: value => value,
+    formatDate: () => 'scan time',
+  };
+
+  const workbook = {
+    getId: () => 'new-workbook',
+    getSheets: () => [...tabs.values()],
+    getSheetByName: name => tabs.get(name),
+    getNumSheets: () => tabs.size,
+    insertSheet(name) {
+      const cells = new Map();
+      grid.set(name, cells);
+      const tab = {
+        getIndex: () => [...tabs.keys()].indexOf(name) + 1,
+        getLastRow: () => 0,
+        getMaxRows: () => 100,
+        addDeveloperMetadata() {},
+        setColumnWidth() {},
+        setColumnWidths() {},
+        setFrozenRows: count => frozen.set(name, count),
+        hideColumns() {},
+        autoResizeRows() {},
+        getRange(address, column) {
+          const key = typeof address === 'string' ? address : address + ':' + column;
+          const range = {
+            getDisplayValue: () => cells.get(key) || '',
+            getDisplayValues: () => [['', '']],
+            setRichTextValues: value => { cells.set(key, value); return range; },
+            setValue: value => { cells.set(key, value); return range; },
+            setFormula: value => { cells.set(key, value); return range; },
+            setFontWeight: () => range,
+            setWrap: () => range,
+            setVerticalAlignment: () => range,
+            clearContent: () => range,
+            clearNote: () => range,
+            clearDataValidations: () => range,
+            setDataValidation: () => range,
+          };
+          return range;
+        },
+      };
+      tabs.set(name, tab);
+      return tab;
+    },
+  };
+  const properties = {
+    getProperty: key => stored.get(key),
+    setProperty: (key, value) => stored.set(key, value),
+  };
+
+  isolated.publishContestDuplicates(workbook, properties, [], '2027-01-28');
+  assert.deepEqual([...tabs.keys()], ['Contest Music', 'Review Dups', 'Ignored Dups']);
+  assert.deepEqual([...frozen.entries()], [['Review Dups', 2], ['Ignored Dups', 1]]);
+  const review = grid.get('Review Dups');
+  const ignored = grid.get('Ignored Dups');
+  assert.equal(review.get('A1'), '🟢 Active');
+  assert.match(review.get('B1'), /^="Last Scan \(every min\): "/);
+  assert.equal(review.get('C1'), 'Frankfurt, Germany');
+  assert.equal(review.get('2:4'), 'Ignore');
+  assert.equal(review.get('2:1')[1][0], 'No matches');
+  assert.equal(ignored.get('1:1')[0][0], 'Match');
+  assert.equal(ignored.get('1:1')[1][0], 'No ignored matches');
+  assert.equal(ignored.get('1:4'), 'Unignore');
+});

@@ -138,7 +138,7 @@ function getContestDuplicateReview(workbook, name = CONTEST_DUP_REVIEW) {
   }
   const review = workbook.insertSheet(name);
   review.addDeveloperMetadata(CONTEST_DUP_MARKER);
-  review.setFrozenRows(2);
+  review.setFrozenRows(name === CONTEST_DUP_IGNORED ? 1 : 2);
   review.setColumnWidth(1, 160);
   review.setColumnWidths(2, 2, 420);
   return review;
