@@ -59,6 +59,7 @@ function collectContestSongs(sheets, config) {
 }
 
 function publishContestDuplicates(workbook, properties, config, expires) {
+  const startedAt = Date.now();
   const sheets = new Map(workbook.getSheets().map(sheet => [sheet.getSheetId(), sheet]));
   const songs = collectContestSongs(sheets, config);
   const review = getContestDuplicateReview(workbook);
@@ -85,7 +86,8 @@ function publishContestDuplicates(workbook, properties, config, expires) {
     hash = getHash(dismissed.map(contestPairKey));
   }
 
-  writeContestScanTimes(review, new Date());
+  const finishedAt = new Date();
+  writeContestScanTimes(review, finishedAt, finishedAt.getTime() - startedAt);
   writeContestDuplicateStatus(review, expires, false);
   SpreadsheetApp.flush();
   if (hash !== previousHash) properties.setProperty(hashKey, hash);
@@ -168,14 +170,15 @@ function writeContestDuplicateStatus(review, expires, expired) {
   review.getRange('A1').setValue(expired ? '🔴 Disabled' : '🟢 Active').setFontWeight('bold');
 }
 
-function contestScanTimeFormula(now) {
+function contestScanTimeFormula(now, elapsedMs) {
+  const duration = (elapsedMs / 1000).toFixed(2) + 's';
   const options = Object.entries(CONTEST_DUP_TIMEZONES).flatMap(([city, timezone]) => [
     '"' + city + '"', '"' + Utilities.formatDate(now, timezone, 'yyyy-MM-dd HH:mm:ss z') + '"'
   ]);
-  return '="Last Scan (every min): "&SWITCH(C1,' + options.join(',') + ',"Select a city")';
+  return '="Last Scan (' + duration + '): "&SWITCH(C1,' + options.join(',') + ',"Select a city")';
 }
 
-function writeContestScanTimes(review, now) {
+function writeContestScanTimes(review, now, elapsedMs) {
   const selector = review.getRange('C1');
   const cities = Object.keys(CONTEST_DUP_TIMEZONES);
   if (!cities.includes(selector.getDisplayValue())) {
@@ -189,7 +192,7 @@ function writeContestScanTimes(review, now) {
       .setValue(migrated.find(Boolean) || 'Frankfurt, Germany');
     oldSelector.clearContent().clearDataValidations();
   }
-  review.getRange('B1').setFormula(contestScanTimeFormula(now));
+  review.getRange('B1').setFormula(contestScanTimeFormula(now, elapsedMs));
 }
 
 function writeContestDuplicateReview(workbook, review, matches, ignored) {

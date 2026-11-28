@@ -216,8 +216,8 @@ test('the scan formula switches cities in the workbook using one scan instant', 
     assert.equal(time.toISOString(), instant);
     return zone;
   }};
-  const formula = context.contestScanTimeFormula(new Date(instant));
-  assert.equal(formula, '="Last Scan (every min): "&SWITCH(C1,"San Francisco, United States","America/Los_Angeles",' +
+  const formula = context.contestScanTimeFormula(new Date(instant), 1234);
+  assert.equal(formula, '="Last Scan (1.23s): "&SWITCH(C1,"San Francisco, United States","America/Los_Angeles",' +
     '"Austin, United States","America/Chicago","Atlanta, United States","America/New_York",' +
     '"London, United Kingdom","Europe/London","Frankfurt, Germany","Europe/Berlin",' +
     '"Tokyo, Japan","Asia/Tokyo","Select a city")');
@@ -334,7 +334,7 @@ test('a first scan creates both review tabs with their final layout and empty st
   const review = grid.get('Review Dups');
   const ignored = grid.get('Ignored Dups');
   assert.equal(review.get('A1'), '🟢 Active');
-  assert.match(review.get('B1'), /^="Last Scan \(every min\): "/);
+  assert.match(review.get('B1'), /^="Last Scan \(\d+\.\d{2}s\): "/);
   assert.equal(review.get('C1'), 'Frankfurt, Germany');
   assert.equal(review.get('2:4'), 'Ignore');
   assert.equal(review.get('2:1')[1][0], 'No matches');
