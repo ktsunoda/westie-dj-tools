@@ -301,7 +301,10 @@ def recover_track(search, query_for, artist, names, candidates, duration_ms, cat
     return recover_parenthetical(search, query_for, artist, names, candidates, duration_ms)
 
 
-def match_track(fetch, query_for, artist, title, remix, *, duration_ms=None, catalog_aliases=None):
+def match_track(
+    fetch, query_for, artist, title, remix, *, duration_ms=None,
+    catalog_aliases=None, preferred_recording=None,
+):
     """Return the best playable candidate ID using provider-supplied catalog search.
 
     Candidates contain uri (the provider ID), name, and artists. Optional
@@ -374,6 +377,8 @@ def match_track(fetch, query_for, artist, title, remix, *, duration_ms=None, cat
                 alias_matches.setdefault(recording, item)
             if allow_lead_match and lead_credit in artists:
                 lead_matches.setdefault(recording, item)
+        if preferred_recording and preferred_recording in exact_matches:
+            return exact_matches[preferred_recording]["uri"]
         if exact_matches:
             uri = choose_recording(exact_matches, duration_ms)
             return prefer_clean(candidates[uri], items)

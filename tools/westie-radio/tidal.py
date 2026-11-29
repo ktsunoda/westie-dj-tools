@@ -3,11 +3,14 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from shared.track_matching import credits_match, normalized, title_and_credits, title_key
+from shared.catalog_matching import match_track
+from shared.track_matching import normalized, title_and_credits, title_key
 from shared.track_overrides import SpreadsheetTrackOverrides
 
 
 API_ROOT = "https://openapi.tidal.com/v2"
+MAX_SEARCH_REQUESTS = 4
+DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
 ALTERNATE_RELEASE = re.compile(
     r"^(?:live (?:at|from|in) |the .+ remixes?\b)|"
     r"\b(?:live (?:at|from|in)|remixes|sped up|slowed down)\b", re.I
@@ -44,6 +47,18 @@ def with_version(title, version):
     return title
 
 
+def track_query(title, artist, *, album=None):
+    return " ".join(part for part in (artist, title, album) if part)
+
+
+def duration_milliseconds(value):
+    match = DURATION.fullmatch(value or "")
+    if not match or not any(match.groups()):
+        return None
+    hours, minutes, seconds = (float(part or 0) for part in match.groups())
+    return round((hours * 3600 + minutes * 60 + seconds) * 1000)
+
+
 class Tidal:
     name = "TIDAL"
 
@@ -56,34 +71,46 @@ class Tidal:
     def api(self, method, path, **options):
         return self.request(method, API_ROOT + path, **options)
 
-    def search(self, artist, title, remix):
+    def search(self, artist, title, remix, *, duration_ms=None):
         source_title, guests = title_and_credits(title)
-        source_title = with_version(source_title, remix)
-        wanted = title_key(source_title)
-        unqualified = not remix and not EXPLICIT_VERSION.search(wanted)
+        unqualified = not remix and not EXPLICIT_VERSION.search(source_title)
+        preferred = VERIFIED_ORIGINALS.get((normalized(artist), title_key(source_title))) if unqualified and not guests else None
+        requests = 0
+
+        def fetch(query):
+            nonlocal requests
+            if requests >= MAX_SEARCH_REQUESTS:
+                return []
+            requests += 1
+            return self.search_candidates(query, unqualified=unqualified)
+
+        return match_track(
+            fetch, track_query, artist, title, remix,
+            duration_ms=duration_ms, preferred_recording=preferred,
+        )
+
+    def search_candidates(self, query, *, unqualified):
         response = self.api("GET", "/searchResults", params={
-            "filter[query]": f"{artist} {source_title}",
+            "filter[query]": query,
             "countryCode": self.country,
             "include": "tracks,tracks.artists,tracks.albums",
         }).json()
         included = response.get("included", [])
         artists = {
-            item["id"]: normalized(item["attributes"]["name"])
+            item["id"]: {"id": item["id"], "name": item["attributes"]["name"]}
             for item in included if item["type"] == "artists"
         }
-        albums = {item["id"]: item["attributes"]["title"]
-                  for item in included if item["type"] == "albums"}
+        albums = {
+            item["id"]: item["attributes"]["title"]
+            for item in included if item["type"] == "albums"
+        }
         tracks = {item["id"]: item for item in included if item["type"] == "tracks"}
-        verified = VERIFIED_ORIGINALS.get((normalized(artist), wanted)) if unqualified and not guests else None
-        matches = []
         for result in response["data"]:
             for link in result["relationships"]["tracks"]["data"]:
                 track = tracks[link["id"]]
                 attributes = track["attributes"]
                 if "STREAM" not in attributes.get("availability", []):
                     continue
-                candidate, candidate_guests = title_and_credits(attributes["title"])
-                candidate = with_version(candidate, (attributes.get("version") or "").strip())
                 album_names = [
                     albums[album["id"]]
                     for album in track["relationships"].get("albums", {}).get("data", [])
@@ -91,19 +118,21 @@ class Tidal:
                 ]
                 if unqualified and album_names and all(ALTERNATE_RELEASE.search(name) for name in album_names):
                     continue
-                names = {
+                names = [
                     artists[credit["id"]] for credit in track["relationships"]["artists"]["data"]
                     if credit["id"] in artists
+                ]
+                if not names:
+                    continue
+                yield {
+                    "uri": track["id"],
+                    "name": with_version(attributes["title"], (attributes.get("version") or "").strip()),
+                    "artists": names,
+                    "album": {"name": album_names[0] if album_names else ""},
+                    "external_ids": {"isrc": attributes.get("isrc")},
+                    "explicit": attributes.get("explicit"),
+                    "duration_ms": duration_milliseconds(attributes.get("duration")),
                 }
-                if (title_key(candidate) == wanted and credits_match(artist, names)
-                        and all(credits_match(guest, names) for guest in guests + candidate_guests)):
-                    rank = (
-                        bool(verified and attributes.get("isrc") == verified),
-                        normalized(candidate) == normalized(source_title),
-                    )
-                    matches.append((rank, track["id"]))
-        # max keeps the first equally ranked match, preserving TIDAL's relevance order.
-        return max(matches, key=lambda match: match[0])[1] if matches else None
 
     def items(self):
         params = {"countryCode": self.country}

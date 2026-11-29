@@ -71,6 +71,12 @@ out of Git, terminal output, and logs. The verified refresh flow reuses the
 existing refresh token. If TIDAL returns a different refresh token, the cron
 stops before processing plays and reports that reauthorization is required.
 
+TIDAL uses the shared catalog matcher with TIDAL queries and recording
+metadata. It tries at most four distinct catalog queries per play. The
+track version, credits, availability, and release metadata inform matching.
+VirtualDJ duration, when present, helps rank credible candidates. Any
+catalog miss can use the separate TIDAL overrides workbook.
+
 Seed a fresh checkpoint at cutover to start with new plays. Use a test
 playlist and checkpoint to validate matching and repeated runs first.
 
