@@ -3,7 +3,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from shared.spotify.matcher import credits_match, normalized, title_and_credits, title_key
+from shared.track_matching import credits_match, normalized, title_and_credits, title_key
 
 
 API_ROOT = "https://openapi.tidal.com/v2"
