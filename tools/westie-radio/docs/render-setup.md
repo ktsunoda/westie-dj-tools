@@ -47,3 +47,28 @@ After the test passes, stop the old sync trigger if you have one and wait for an
 ## Move an existing Render sync
 
 Point the existing cron job to this repository and apply the root directory, build command, and cron command together as shown above. The shared matcher must be available from the repository root. Keep its schedule, credentials, playlist ID, history folder ID, and checkpoint file ID. Deploy the new source and verify the next scheduled run.
+
+## TIDAL destination
+
+Use a separate cron and a fresh Drive checkpoint owned by your Google account.
+Use the same build and cron commands, history folder and Drive access as the
+Spotify job. Set these variables in the TIDAL cron's private settings.
+
+| Variable | Value |
+| --- | --- |
+| `WESTIE_RADIO_PROVIDER` | `tidal` |
+| `DRIVE_CHECKPOINT_FILE_ID` | The TIDAL-only checkpoint JSON file ID |
+| `TIDAL_CLIENT_ID` | Registered TIDAL developer app ID |
+| `TIDAL_PLAYLIST_ID` | Editable TIDAL destination playlist ID |
+| `TIDAL_COUNTRY_CODE` | Two-letter catalog country code, such as `US` |
+| `TIDAL_REFRESH_TOKEN` | TIDAL user refresh token, stored as a Render secret |
+
+Authorize the TIDAL app with `search.read playlists.read playlists.write` and
+save the refresh token directly in Render. The cron's service account needs
+Viewer access to history and Editor access to its checkpoint. Keep tokens
+out of Git, terminal output, and logs. The verified refresh flow reuses the
+existing refresh token. If TIDAL returns a different refresh token, the cron
+stops before processing plays and reports that reauthorization is required.
+
+Seed a fresh checkpoint at cutover to start with new plays. Use a test
+playlist and checkpoint to validate matching and repeated runs first.

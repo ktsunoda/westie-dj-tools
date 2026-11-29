@@ -1,0 +1,91 @@
+from unittest import TestCase
+from unittest.mock import Mock
+
+from test_sync import History, Playlist
+from tidal import Tidal
+from westie_radio import HttpError, SyncError, sync
+
+
+class TidalPlaylist(Playlist):
+    def __init__(self):
+        super().__init__()
+        self.occurrences = []
+
+    def items(self):
+        return self.occurrences.copy(), self.uris.copy()
+
+    def append(self, ids):
+        start = len(self.occurrences)
+        self.occurrences.extend(f"entry-{i}" for i in range(start, start + len(ids)))
+        super().append(ids)
+
+    def remove(self, occurrences, ids):
+        assert self.occurrences[:len(ids)] == occurrences
+        assert self.uris[:len(ids)] == ids
+        del self.occurrences[:len(ids)]
+        del self.uris[:len(ids)]
+
+
+class TidalTests(TestCase):
+    def test_catalog_search_keeps_requested_version(self):
+        request = Mock()
+        artist = {"id": "artist", "type": "artists", "attributes": {"name": "Artist"}}
+        tracks = [
+            {
+                "type": "tracks", "id": key,
+                "attributes": {"title": title, "availability": ["STREAM"]},
+                "relationships": {"artists": {"data": [{"id": "artist"}]}},
+            }
+            for key, title in (("studio", "Song"), ("live", "Song - Live"))
+        ]
+        request.return_value.json.return_value = {
+            "data": [{"relationships": {"tracks": {"data": [{"id": x["id"]} for x in tracks]}}}],
+            "included": [artist, *tracks],
+        }
+        tidal = Tidal(request, "playlist", "US")
+        self.assertEqual(tidal.search("Artist", "Song", "Live"), "live")
+        self.assertEqual(request.call_args.kwargs["params"]["filter[query]"], "Artist Song (Live)")
+        self.assertEqual(tidal.search("Artist", "Song", "Acoustic"), None)
+
+    def test_trim_preserves_newer_occurrence_and_rerun_does_not_append(self):
+        playlist = TidalPlaylist()
+        playlist.append(["repeat", *["other"] * 199])
+        history = History()
+
+        sync(history, playlist, tidal=True)
+        self.assertEqual(len(playlist.uris), 200)
+        self.assertEqual(playlist.uris.count("repeat"), 1)
+        self.assertEqual(playlist.occurrences[-1], "entry-200")
+        sync(history, playlist, tidal=True)
+        self.assertEqual(playlist.writes, ["append", "append"])
+
+    def test_rate_limited_search_keeps_failed_play_eligible(self):
+        playlist = TidalPlaylist()
+        base_search = playlist.search
+        playlist.search = Mock(side_effect=["repeat", HttpError("TIDAL", "GET", 429)])
+        history = History()
+        history.text *= 2
+
+        with self.assertRaisesRegex(SyncError, "retried"):
+            sync(history, playlist, tidal=True)
+        self.assertEqual(history.state["positions"], {"late": 1})
+        playlist.search = base_search
+        sync(history, playlist, tidal=True)
+        self.assertEqual(playlist.uris, ["repeat", "repeat"])
+
+    def test_timeout_after_append_is_reconciled_without_a_duplicate(self):
+        playlist = TidalPlaylist()
+        append = playlist.append
+
+        def append_then_timeout(ids):
+            append(ids)
+            raise SyncError("response timed out")
+
+        playlist.append = append_then_timeout
+        history = History()
+        with self.assertRaisesRegex(SyncError, "timed out"):
+            sync(history, playlist, tidal=True)
+        self.assertIn("pending", history.state)
+        sync(history, playlist, tidal=True)
+        self.assertEqual(playlist.uris, ["repeat"])
+        self.assertNotIn("pending", history.state)

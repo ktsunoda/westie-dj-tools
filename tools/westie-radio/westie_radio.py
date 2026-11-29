@@ -18,6 +18,7 @@ from shared.spotify.client import (
     request_spotify,
 )
 from shared.virtualdj import parse_m3u
+from tidal import Tidal
 
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)
@@ -147,15 +148,17 @@ def finish(drive, state):
     drive.save(state)
 
 
-def reconcile(drive, spotify, state):
+def reconcile(drive, destination, state, *, name="Spotify"):
     if "pending" not in state:
         return
     pending = state["pending"]
-    _, current = spotify.items()
-    if current != pending["after"]:
-        raise SyncError("Pending Spotify write needs review")
+    occurrences, current = destination.items()
+    if current != pending["after"] or (
+        "after_occurrences" in pending and occurrences != pending["after_occurrences"]
+    ):
+        raise SyncError(f"Pending {name} write needs review")
     finish(drive, state)
-    LOG.info("Reconciled a pending Spotify write")
+    LOG.info("Reconciled a pending %s write", name)
 
 
 def send_pending(drive, state, send, *args):
@@ -191,9 +194,23 @@ def trim(drive, spotify, state, counts):
         current = updated
 
 
-def sync(drive, spotify, *, overrides=None):
-    state = checkpoint(drive, spotify.playlist)
-    reconcile(drive, spotify, state)
+def trim_tidal(drive, destination, state, counts):
+    occurrences, current = destination.items()
+    while len(current) > LIMIT:
+        excess = min(len(current) - LIMIT, 100)
+        state["pending"] = {
+            "kind": "trim", "after": current[excess:],
+            "after_occurrences": occurrences[excess:],
+        }
+        send_pending(drive, state, destination.remove, occurrences[:excess], current[:excess])
+        reconcile(drive, destination, state, name="TIDAL")
+        counts["removed"] += excess
+        occurrences, current = destination.items()
+
+
+def sync(drive, destination, *, overrides=None, tidal=False):
+    state = checkpoint(drive, destination.playlist)
+    reconcile(drive, destination, state, name="TIDAL" if tidal else "Spotify")
     files = drive.histories()
     if not files:
         LOG.info("No matching history file")
@@ -211,13 +228,16 @@ def sync(drive, spotify, *, overrides=None):
 
     def flush():
         if batch:
-            _, before = spotify.items()
+            _, before = destination.items()
             state["pending"] = {
                 "kind": "append", "file": file_id, "position": handled,
                 "after": before + batch,
             }
-            send_pending(drive, state, spotify.append, batch)
-            finish(drive, state)
+            send_pending(drive, state, destination.append, batch)
+            if tidal:
+                reconcile(drive, destination, state, name="TIDAL")
+            else:
+                finish(drive, state)
             counts["added"] += len(batch)
             batch.clear()
         elif handled != state["positions"].get(file_id, 0):
@@ -225,19 +245,26 @@ def sync(drive, spotify, *, overrides=None):
             drive.save(state)
 
     for entry in plays[last:]:
-        handled = entry["position"]
+        position = entry["position"]
         artist = entry.get("artist", "").strip()
         title = entry.get("title", "").strip()
         remix = entry.get("remix", "").strip()
         if not artist or not title:
+            handled = position
             counts["missing_metadata"] += 1
             continue
         try:
-            uri = spotify.search(artist, title, remix)
+            uri = destination.search(artist, title, remix)
         except (SyncError, ValueError, KeyError, TypeError) as error:
+            if tidal:
+                flush()
+                reason = str(error) if isinstance(error, SyncError) else "invalid response"
+                raise SyncError(f"TIDAL search failed ({reason}). The unhandled play will be retried.") from None
+            handled = position
             counts["search_failed"] += 1
             LOG.warning("Search failed (%s)", str(error) if isinstance(error, SyncError) else "invalid response")
             continue
+        handled = position
         if uri is None and overrides is not None:
             uri = overrides.resolve_miss(artist, title)
         if uri:
@@ -247,7 +274,8 @@ def sync(drive, spotify, *, overrides=None):
         if len(batch) == 100:
             flush()
     flush()
-    trim(drive, spotify, state, counts)
+    trim_playlist = trim_tidal if tidal else trim
+    trim_playlist(drive, destination, state, counts)
     LOG.info("Sync finished: %s", " ".join(f"{key}={value}" for key, value in counts.items()))
 
 
@@ -288,9 +316,29 @@ def main():
                     raise SyncError("Drive checkpoint read-back differed")
                 LOG.info("Drive checkpoint read and write verified, matching history files=%s", len(files))
                 return 0
-            playlist = os.environ["SPOTIFY_PLAYLIST_ID"]
+            provider = os.environ.get("WESTIE_RADIO_PROVIDER", "spotify")
+            if provider not in {"spotify", "tidal"}:
+                raise SyncError("WESTIE_RADIO_PROVIDER must be spotify or tidal")
+            playlist = os.environ["TIDAL_PLAYLIST_ID" if provider == "tidal" else "SPOTIFY_PLAYLIST_ID"]
             if args.mode == "seed":
                 seed(drive, playlist)
+                return 0
+            if provider == "tidal":
+                saved = os.environ["TIDAL_REFRESH_TOKEN"]
+                response = request(session, "TIDAL token", "POST",
+                                   "https://auth.tidal.com/v1/oauth2/token", data={
+                    "client_id": os.environ["TIDAL_CLIENT_ID"],
+                    "grant_type": "refresh_token", "refresh_token": saved,
+                }).json()
+                if response.get("refresh_token") and response["refresh_token"] != saved:
+                    raise SyncError("TIDAL rotated its refresh token. Reauthorize and update TIDAL_REFRESH_TOKEN.")
+                session.headers.update({
+                    "Authorization": f"Bearer {response['access_token']}",
+                    "Accept": "application/vnd.api+json",
+                    "Content-Type": "application/vnd.api+json",
+                })
+                sync(drive, Tidal(partial(request, session, "TIDAL"), playlist,
+                                  os.environ["TIDAL_COUNTRY_CODE"]), tidal=True)
                 return 0
             post = partial(request, session, "Spotify token", "POST")
             token = refresh_access_token(
