@@ -1,11 +1,21 @@
 """TIDAL catalog search and playlist operations for Westie Radio."""
 
+import re
 from urllib.parse import parse_qs, urlsplit
 
 from shared.spotify.matcher import credits_match, normalized, title_and_credits, title_key
 
 
 API_ROOT = "https://openapi.tidal.com/v2"
+ALTERNATE_RELEASE = re.compile(
+    r"^(?:live (?:at|from|in) |the .+ remixes?\b)|"
+    r"\b(?:live (?:at|from|in)|remixes|sped up|slowed down)\b", re.I
+)
+EXPLICIT_VERSION = re.compile(
+    r"\b(?:live|mix|remix|edit|acoustic|version|slowed|sped up)\b", re.I
+)
+# TIDAL also has a later single with this exact title and no version label.
+VERIFIED_ORIGINALS = {("earth, wind & fire", "september"): "USSM17800845"}
 
 
 class Tidal:
@@ -28,16 +38,19 @@ class Tidal:
         ):
             source_title = f"{source_title} ({remix})"
         wanted = title_key(source_title)
+        unqualified = not remix and not EXPLICIT_VERSION.search(wanted)
         response = self.api("GET", "/searchResults", params={
             "filter[query]": f"{artist} {source_title}",
             "countryCode": self.country,
-            "include": "tracks,tracks.artists",
+            "include": "tracks,tracks.artists,tracks.albums",
         }).json()
         included = response.get("included", [])
         artists = {
             item["id"]: normalized(item["attributes"]["name"])
             for item in included if item["type"] == "artists"
         }
+        albums = {item["id"]: item["attributes"]["title"]
+                  for item in included if item["type"] == "albums"}
         tracks = {item["id"]: item for item in included if item["type"] == "tracks"}
         matches = {}
         for result in response["data"]:
@@ -47,6 +60,13 @@ class Tidal:
                 if "STREAM" not in attributes.get("availability", []):
                     continue
                 candidate, candidate_guests = title_and_credits(attributes["title"])
+                album_names = [
+                    albums[album["id"]]
+                    for album in track["relationships"].get("albums", {}).get("data", [])
+                    if album["id"] in albums
+                ]
+                if unqualified and album_names and all(ALTERNATE_RELEASE.search(name) for name in album_names):
+                    continue
                 names = {
                     artists[credit["id"]] for credit in track["relationships"]["artists"]["data"]
                     if credit["id"] in artists
@@ -54,6 +74,9 @@ class Tidal:
                 if (title_key(candidate) == wanted and credits_match(artist, names)
                         and all(credits_match(guest, names) for guest in guests + candidate_guests)):
                     matches.setdefault(attributes.get("isrc") or track["id"], track["id"])
+        verified = VERIFIED_ORIGINALS.get((normalized(artist), wanted))
+        if not remix and not guests and verified:
+            return matches.get(verified)
         return next(iter(matches.values())) if len(matches) == 1 else None
 
     def items(self):

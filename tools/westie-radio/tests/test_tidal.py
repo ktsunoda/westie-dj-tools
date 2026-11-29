@@ -47,6 +47,34 @@ class TidalTests(TestCase):
         self.assertEqual(request.call_args.kwargs["params"]["filter[query]"], "Artist Song (Live)")
         self.assertEqual(tidal.search("Artist", "Song", "Acoustic"), None)
 
+    def test_same_title_versions_use_release_metadata_and_verified_original(self):
+        request = Mock()
+        artist = {"id": "artist", "type": "artists",
+                  "attributes": {"name": "Earth, Wind & Fire"}}
+        releases = [
+            ("original", "USSM17800845", "The Best Of Earth, Wind & Fire Vol. 1"),
+            ("single", "USSM11507794", "September"),
+            ("live", "live-isrc", "Live In Japan"),
+        ]
+        included = [artist]
+        for track_id, isrc, album in releases:
+            included.extend([
+                {"type": "albums", "id": track_id, "attributes": {"title": album}},
+                {"type": "tracks", "id": track_id,
+                 "attributes": {"title": "September", "availability": ["STREAM"], "isrc": isrc},
+                 "relationships": {"artists": {"data": [{"id": "artist"}]},
+                                   "albums": {"data": [{"id": track_id}]}}},
+            ])
+        links = [{"id": key} for key, _, _ in releases]
+        request.return_value.json.return_value = {
+            "data": [{"relationships": {"tracks": {"data": links}}}],
+            "included": included,
+        }
+        tidal = Tidal(request, "playlist", "US")
+        self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "original")
+        links.pop(0)
+        self.assertIsNone(tidal.search("Earth, Wind & Fire", "September", ""))
+
     def test_trim_preserves_newer_occurrence_and_rerun_does_not_append(self):
         playlist = TidalPlaylist()
         playlist.append(["repeat", *["other"] * 199])
