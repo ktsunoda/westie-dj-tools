@@ -104,7 +104,7 @@ class TidalTests(TestCase):
             "data": [{"rowData": [
                 {"values": [{"formattedValue": value} for value in row]}
                 for row in (
-                    ("Artist", "Title", "TIDAL Track URL"),
+                    ("Artist", "Title", "Tidal Track URL"),
                     ("SOFI TUKKER & Silva", "Café (Radio Edit)", "https://tidal.com/browse/track/123"),
                 )
             ]}],

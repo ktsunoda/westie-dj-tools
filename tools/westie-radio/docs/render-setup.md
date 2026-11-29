@@ -76,7 +76,7 @@ playlist and checkpoint to validate matching and repeated runs first.
 
 
 For TIDAL overrides, create a separate workbook with a **Track Overrides** tab
-and columns named `Artist`, `Title`, and `TIDAL Track URL`. The optional
+and columns named `Artist`, `Title`, and `Tidal Track URL`. The optional
 `Status` and `Last Accessed` columns work as in the Spotify workbook. Enable
 the Sheets API and give the TIDAL cron's service account Editor access. A
 catalog miss looks up the exact original artist and title. An unknown pair

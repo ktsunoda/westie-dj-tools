@@ -27,7 +27,7 @@ TIDAL_TRACK_URL = re.compile(
 class TidalTrackOverrides(SpreadsheetTrackOverrides):
     provider = "TIDAL"
     spreadsheet_env = "TIDAL_SEARCH_SPREADSHEET_ID"
-    track_url_header = "TIDAL Track URL"
+    track_url_header = "Tidal Track URL"
     metadata_key = "tidal_search_pair"
 
     def parse_track_url(self, url):
