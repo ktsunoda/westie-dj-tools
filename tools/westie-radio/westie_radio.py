@@ -18,7 +18,7 @@ from shared.spotify.client import (
     request_spotify,
 )
 from shared.virtualdj import parse_m3u
-from tidal import Tidal
+from tidal import Tidal, TidalTrackOverrides
 
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)
@@ -337,8 +337,9 @@ def main():
                     "Accept": "application/vnd.api+json",
                     "Content-Type": "application/vnd.api+json",
                 })
+                overrides = TidalTrackOverrides.from_env(writer)
                 sync(drive, Tidal(partial(request, session, "TIDAL"), playlist,
-                                  os.environ["TIDAL_COUNTRY_CODE"]), tidal=True)
+                                  os.environ["TIDAL_COUNTRY_CODE"]), overrides=overrides, tidal=True)
                 return 0
             post = partial(request, session, "Spotify token", "POST")
             token = refresh_access_token(

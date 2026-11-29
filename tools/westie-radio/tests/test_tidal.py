@@ -1,8 +1,8 @@
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from test_sync import History, Playlist
-from tidal import Tidal
+from tidal import Tidal, TidalTrackOverrides
 from westie_radio import HttpError, SyncError, sync
 
 
@@ -93,6 +93,32 @@ class TidalTests(TestCase):
             ],
         }
         self.assertEqual(Tidal(request, "playlist", "US").search("Artist", "Song", ""), "second")
+
+    def test_tidal_override_reads_separate_workbook_after_catalog_miss(self):
+        session = Mock()
+        session.get.return_value.json.return_value = {"sheets": [{
+            "properties": {"title": "Track Overrides", "sheetId": 0},
+            "data": [{"rowData": [
+                {"values": [{"formattedValue": value} for value in row]}
+                for row in (
+                    ("Artist", "Title", "TIDAL Track URL"),
+                    ("SOFI TUKKER & Silva", "Café (Radio Edit)", "https://tidal.com/browse/track/123"),
+                )
+            ]}],
+        }]}
+        with patch.dict("os.environ", {
+            "SPOTIFY_SEARCH_SPREADSHEET_ID": "spotify-book",
+            "TIDAL_SEARCH_SPREADSHEET_ID": "tidal-book",
+        }):
+            overrides = TidalTrackOverrides.from_env(session)
+        playlist = TidalPlaylist()
+        playlist.search = Mock(return_value=None)
+
+        sync(History(), playlist, overrides=overrides, tidal=True)
+
+        self.assertEqual(playlist.uris, ["123"])
+        self.assertTrue(session.get.call_args.args[0].endswith("/tidal-book"))
+        session.post.assert_not_called()
 
     def test_trim_preserves_newer_occurrence_and_rerun_does_not_append(self):
         playlist = TidalPlaylist()

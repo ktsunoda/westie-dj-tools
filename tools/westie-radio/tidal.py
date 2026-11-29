@@ -4,6 +4,7 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 from shared.track_matching import credits_match, normalized, title_and_credits, title_key
+from shared.track_overrides import SpreadsheetTrackOverrides
 
 
 API_ROOT = "https://openapi.tidal.com/v2"
@@ -16,6 +17,22 @@ EXPLICIT_VERSION = re.compile(
 )
 # TIDAL also has a later single with this exact title and no version label.
 VERIFIED_ORIGINALS = {("earth, wind & fire", "september"): "USSM17800845"}
+
+
+TIDAL_TRACK_URL = re.compile(
+    r"https://(?:www\.|listen\.)?tidal\.com/(?:browse/)?track/([0-9]+)(?:[?#].*)?"
+)
+
+
+class TidalTrackOverrides(SpreadsheetTrackOverrides):
+    provider = "TIDAL"
+    spreadsheet_env = "TIDAL_SEARCH_SPREADSHEET_ID"
+    track_url_header = "TIDAL Track URL"
+    metadata_key = "tidal_search_pair"
+
+    def parse_track_url(self, url):
+        match = TIDAL_TRACK_URL.fullmatch(url)
+        return match[1] if match else None
 
 
 class Tidal:
