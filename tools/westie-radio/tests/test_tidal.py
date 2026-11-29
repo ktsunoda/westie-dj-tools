@@ -65,15 +65,34 @@ class TidalTests(TestCase):
                  "relationships": {"artists": {"data": [{"id": "artist"}]},
                                    "albums": {"data": [{"id": track_id}]}}},
             ])
-        links = [{"id": key} for key, _, _ in releases]
+        links = [{"id": key} for key in ("live", "single", "original")]
         request.return_value.json.return_value = {
             "data": [{"relationships": {"tracks": {"data": links}}}],
             "included": included,
         }
         tidal = Tidal(request, "playlist", "US")
         self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "original")
-        links.pop(0)
+        links.pop()
+        self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "single")
+        links.pop()
         self.assertIsNone(tidal.search("Earth, Wind & Fire", "September", ""))
+
+    def test_equal_candidates_follow_tidal_relevance_order(self):
+        request = Mock()
+        tracks = [
+            {"id": track_id, "type": "tracks",
+             "attributes": {"title": "Song", "availability": ["STREAM"]},
+             "relationships": {"artists": {"data": [{"id": "artist"}]}}}
+            for track_id in ("first", "second")
+        ]
+        request.return_value.json.return_value = {
+            "data": [{"relationships": {"tracks": {"data": [{"id": "second"}, {"id": "first"}]}}}],
+            "included": [
+                {"id": "artist", "type": "artists", "attributes": {"name": "Artist"}},
+                *tracks,
+            ],
+        }
+        self.assertEqual(Tidal(request, "playlist", "US").search("Artist", "Song", ""), "second")
 
     def test_trim_preserves_newer_occurrence_and_rerun_does_not_append(self):
         playlist = TidalPlaylist()

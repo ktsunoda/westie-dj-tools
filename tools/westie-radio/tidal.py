@@ -52,7 +52,8 @@ class Tidal:
         albums = {item["id"]: item["attributes"]["title"]
                   for item in included if item["type"] == "albums"}
         tracks = {item["id"]: item for item in included if item["type"] == "tracks"}
-        matches = {}
+        verified = VERIFIED_ORIGINALS.get((normalized(artist), wanted)) if unqualified and not guests else None
+        matches = []
         for result in response["data"]:
             for link in result["relationships"]["tracks"]["data"]:
                 track = tracks[link["id"]]
@@ -73,11 +74,13 @@ class Tidal:
                 }
                 if (title_key(candidate) == wanted and credits_match(artist, names)
                         and all(credits_match(guest, names) for guest in guests + candidate_guests)):
-                    matches.setdefault(attributes.get("isrc") or track["id"], track["id"])
-        verified = VERIFIED_ORIGINALS.get((normalized(artist), wanted))
-        if not remix and not guests and verified:
-            return matches.get(verified)
-        return next(iter(matches.values())) if len(matches) == 1 else None
+                    rank = (
+                        bool(verified and attributes.get("isrc") == verified),
+                        normalized(candidate) == normalized(source_title),
+                    )
+                    matches.append((rank, track["id"]))
+        # max keeps the first equally ranked match, preserving TIDAL's relevance order.
+        return max(matches, key=lambda match: match[0])[1] if matches else None
 
     def items(self):
         params = {"countryCode": self.country}
