@@ -35,6 +35,15 @@ class TidalTrackOverrides(SpreadsheetTrackOverrides):
         return match[1] if match else None
 
 
+def with_version(title, version):
+    if version and not any(
+        normalized(title).endswith(normalized(suffix))
+        for suffix in (f" ({version})", f" [{version}]", f" - {version}")
+    ):
+        return f"{title} - {version}"
+    return title
+
+
 class Tidal:
     name = "TIDAL"
 
@@ -49,11 +58,7 @@ class Tidal:
 
     def search(self, artist, title, remix):
         source_title, guests = title_and_credits(title)
-        if remix and not any(
-            normalized(source_title).endswith(normalized(suffix))
-            for suffix in (f" ({remix})", f" [{remix}]", f" - {remix}")
-        ):
-            source_title = f"{source_title} ({remix})"
+        source_title = with_version(source_title, remix)
         wanted = title_key(source_title)
         unqualified = not remix and not EXPLICIT_VERSION.search(wanted)
         response = self.api("GET", "/searchResults", params={
@@ -78,6 +83,7 @@ class Tidal:
                 if "STREAM" not in attributes.get("availability", []):
                     continue
                 candidate, candidate_guests = title_and_credits(attributes["title"])
+                candidate = with_version(candidate, (attributes.get("version") or "").strip())
                 album_names = [
                     albums[album["id"]]
                     for album in track["relationships"].get("albums", {}).get("data", [])

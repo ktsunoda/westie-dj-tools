@@ -44,7 +44,10 @@ class TidalTests(TestCase):
         }
         tidal = Tidal(request, "playlist", "US")
         self.assertEqual(tidal.search("Artist", "Song", "Live"), "live")
-        self.assertEqual(request.call_args.kwargs["params"]["filter[query]"], "Artist Song (Live)")
+        self.assertEqual(request.call_args.kwargs["params"]["filter[query]"], "Artist Song - Live")
+        tracks[1]["attributes"].update(title="Song", version="Live")
+        self.assertEqual(tidal.search("Artist", "Song", "Live"), "live")
+        self.assertEqual(tidal.search("Artist", "Song", ""), "studio")
         self.assertEqual(tidal.search("Artist", "Song", "Acoustic"), None)
 
     def test_same_title_versions_use_release_metadata_and_verified_original(self):
