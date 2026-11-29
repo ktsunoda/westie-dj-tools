@@ -111,7 +111,7 @@ class SpreadsheetTrackOverrides:
                 cells[LAST_ACCESSED_HEADER] = today
             status_format = []
             if STATUS_HEADER in self.columns:
-                cells[STATUS_HEADER] = "⏳"
+                cells[STATUS_HEADER] = "⌛️"
                 column = self.columns[STATUS_HEADER]
                 status_format = [{"repeatCell": {
                     "range": {

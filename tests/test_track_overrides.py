@@ -82,7 +82,7 @@ class TrackOverridesTests(unittest.TestCase):
             for item in updates
             for update in [item["updateCells"]]
         }
-        self.assertEqual(cells, {3: ARTIST.lower(), 2: TITLE, 1: "⏳"})
+        self.assertEqual(cells, {3: ARTIST.lower(), 2: TITLE, 1: "⌛️"})
         self.assertEqual(requests[4]["repeatCell"], {
             "range": {
                 "sheetId": 0, "startRowIndex": 1, "endRowIndex": 2,
