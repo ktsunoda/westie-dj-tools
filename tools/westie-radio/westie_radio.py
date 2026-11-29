@@ -254,7 +254,11 @@ def sync(drive, destination, *, overrides=None, tidal=False):
             counts["missing_metadata"] += 1
             continue
         try:
-            uri = destination.search(artist, title, remix)
+            duration = entry.get("duration_seconds")
+            if tidal and duration is not None and 0 < duration < float("inf"):
+                uri = destination.search(artist, title, remix, duration_ms=round(duration * 1000))
+            else:
+                uri = destination.search(artist, title, remix)
         except (SyncError, ValueError, KeyError, TypeError) as error:
             if tidal:
                 flush()

@@ -11,6 +11,9 @@ class TidalPlaylist(Playlist):
         super().__init__()
         self.occurrences = []
 
+    def search(self, artist, title, remix, *, duration_ms=None):
+        return super().search(artist, title, remix)
+
     def items(self):
         return self.occurrences.copy(), self.uris.copy()
 
@@ -44,7 +47,7 @@ class TidalTests(TestCase):
         }
         tidal = Tidal(request, "playlist", "US")
         self.assertEqual(tidal.search("Artist", "Song", "Live"), "live")
-        self.assertEqual(request.call_args.kwargs["params"]["filter[query]"], "Artist Song - Live")
+        self.assertEqual(request.call_args.kwargs["params"]["filter[query]"], "Artist Song (Live)")
         tracks[1]["attributes"].update(title="Song", version="Live")
         self.assertEqual(tidal.search("Artist", "Song", "Live"), "live")
         self.assertEqual(tidal.search("Artist", "Song", ""), "studio")
@@ -122,6 +125,64 @@ class TidalTests(TestCase):
         self.assertEqual(playlist.uris, ["123"])
         self.assertTrue(session.get.call_args.args[0].endswith("/tidal-book"))
         session.post.assert_not_called()
+
+    def test_matcher_reuses_recording_rules_with_tidal_metadata(self):
+        def candidate(track_id, title, *artists, **fields):
+            attributes = {"title": title, "availability": ["STREAM"], **fields}
+            album = attributes.pop("album", None)
+            return (
+                {"id": track_id, "type": "tracks", "attributes": attributes,
+                 "relationships": {"artists": {"data": [{"id": name} for name in artists]},
+                                   "albums": {"data": [{"id": album}] if album else []}}},
+                [{"id": name, "type": "artists", "attributes": {"name": name}} for name in artists]
+                + ([{"id": album, "type": "albums", "attributes": {"title": album}}] if album else []),
+            )
+
+        def search(*candidates):
+            tracks = [track for track, _ in candidates]
+            included = [*tracks, *(item for _, linked in candidates for item in linked)]
+            request = Mock()
+            request.return_value.json.return_value = {
+                "data": [{"relationships": {"tracks": {
+                    "data": [{"id": track["id"]} for track in tracks],
+                }}}],
+                "included": included,
+            }
+            return Tidal(request, "playlist", "US").search
+
+        plain = candidate("plain", "Song", "Artist", duration="PT3M")
+        longer = candidate("longer", "Song", "Artist", duration="PT3M12.5S")
+        self.assertEqual(search(plain, longer)("Artist", "Song", "", duration_ms=192500), "longer")
+        self.assertEqual(search(plain, longer)("Artist", "Song", "", duration_ms=210000), "plain")
+
+        explicit = candidate("explicit", "One, Two Step", "Ciara", explicit=True, duration="PT3M")
+        clean = candidate("clean", "One, Two Step", "Ciara", explicit=False, duration="PT3M")
+        self.assertEqual(search(explicit, clean)("Ciara", "1, 2 Step", ""), "clean")
+        self.assertEqual(search(explicit, clean)("Ciara", "1, 2 Step (Explicit)", ""), "explicit")
+
+        featured = candidate("featured", "Song", "Artist", "Guest")
+        self.assertEqual(search(plain, featured)("Artíst", "Song [feat. Guest]", ""), "featured")
+        self.assertIsNone(search(plain)("Artíst", "Song [feat. Guest]", ""))
+
+        acoustic = candidate("acoustic", "Song", "Artist", album="Album Acoustic")
+        self.assertEqual(search(plain, acoustic)("Artist", "Song (Acoustic Version)", ""), "acoustic")
+        self.assertIsNone(search(plain)("Artist", "Song (Named Remix)", ""))
+        self.assertEqual(search(plain)("Artist", "Song (Short Edit)", ""), "plain")
+
+        cover = candidate("cover", "Song", "Cover Artist")
+        self.assertEqual(search(plain, cover)("Cover Artist", "Song (Artist Cover)", ""), "cover")
+        self.assertIsNone(search(plain)("Cover Artist", "Song (Artist Cover)", ""))
+
+    def test_search_bounds_fallback_queries(self):
+        request = Mock()
+        request.return_value.json.return_value = {"data": []}
+        tidal = Tidal(request, "playlist", "US")
+
+        self.assertIsNone(tidal.search("Artist & Guest", "Song (feat. Guest)", "Live"))
+
+        queries = [call.kwargs["params"]["filter[query]"] for call in request.call_args_list]
+        self.assertEqual(len(queries), 4)
+        self.assertEqual(len(set(queries)), len(queries))
 
     def test_trim_preserves_newer_occurrence_and_rerun_does_not_append(self):
         playlist = TidalPlaylist()
