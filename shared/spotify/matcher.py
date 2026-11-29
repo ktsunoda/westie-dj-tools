@@ -7,20 +7,16 @@ Copyright (c) 2026 Koichi Tsunoda. Licensed under MIT.
 import re
 import unicodedata
 
-FEATURED = re.compile(r"\s*\((?:feat\.?|ft\.?|featuring)\s+([^()]+)\)", re.I)
-CREDIT_SEPARATOR = re.compile(r"\s*[,;]\s*|\s+(?:&|and|x)\s+", re.I)
-VERSION_SUFFIX = re.compile(
-    r"\s*[\[(]([^()[\]]*\b(?:mix|remix|edit|version|live|acoustic|stripped|reimagined)\b"
-    r"[^()[\]]*)[\])]$",
-    re.I,
+from shared.track_matching import (
+    CREDIT_SEPARATOR,
+    FEATURED,
+    INLINE_FEATURED,
+    credits_match,
+    normalized,
+    title_and_credits,
+    title_key,
 )
-CREDIT_SUFFIX = re.compile(
-    r"\s*(?:\((?:feat\.|ft\.|(?:feat|ft|featuring|with|duet with)\s+)\s*([^()]+)\)"
-    r"|\[(?:feat\.|ft\.|(?:feat|ft|featuring|with|duet with)\s+)\s*([^\[\]]+)\])", re.I,
-)
-VERSUS_CREDIT = re.compile(r"\s*\(([^()]+\s+vs\.?\s+[^()]+)\)$", re.I)
-INLINE_FEATURED = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+", re.I)
-ALBUM_LABEL = re.compile(r"\s*(?:\(album version\)|\[album version\]| - album version)$", re.I)
+
 SOUNDTRACK_LABEL = re.compile(
     r'\s*(?:[\[(]|\s+-\s+)'
     r'(?:original song\s+)?from\s*(?:the\s+)?'
@@ -81,24 +77,6 @@ ARTIST_ALIASES = {
 }
 
 
-def normalized(value):
-    return " ".join(value.casefold().split())
-
-
-def title_key(title):
-    # Spotify uses both parentheses and a dash around the same version label.
-    title = FEATURED.sub("", title)
-    title = VERSION_SUFFIX.sub(r" - \1", title)
-    return normalized(title)
-
-
-def credits_match(credit, artists):
-    if normalized(credit) in artists:
-        return True
-    names = [normalized(name) for name in CREDIT_SEPARATOR.split(credit)]
-    return len(names) > 1 and all(name in artists for name in names)
-
-
 def tolerant_key(text):
     folded = unicodedata.normalize("NFKD", text.casefold().replace("®", "").replace("™", ""))
     folded = "".join(char for char in folded
@@ -111,18 +89,6 @@ def artist_key(name):
     if re.fullmatch(r"(?:[a-z] ){2,}[a-z]", key):
         key = key.replace(" ", "")
     return ARTIST_ALIASES.get(key, key)
-
-
-def title_and_credits(title):
-    credits = [first or second for first, second in CREDIT_SUFFIX.findall(title)]
-    versus = VERSUS_CREDIT.search(title)
-    if versus:
-        credits.extend(re.split(r"\s+vs\.?\s+", versus[1], flags=re.I))
-        title = title[:versus.start()]
-    clean, *inline = INLINE_FEATURED.split(CREDIT_SUFFIX.sub("", title), maxsplit=1)
-    clean = re.sub(r"\s+-\s+album version(?=\s+-\s+)", "", clean, flags=re.I)
-    clean = ALBUM_LABEL.sub("", clean).strip()
-    return clean, credits + inline
 
 
 def recovery_title_key(title):
