@@ -9,6 +9,22 @@ from westie_radio import Drive, HttpError, Spotify, SyncError, request, sync
 PLAY = "#EXTVDJ:<artist>SOFI TUKKER & Silva</artist><title>Café (Radio Edit)</title><remix>Live</remix><songlength>201.732</songlength>\r\n/music/Café.m4a\r\n"
 
 
+class RequestTests(TestCase):
+    def test_rate_limit_reports_safe_retry_after_for_spotify_and_tidal(self):
+        for service in ("Spotify", "TIDAL"):
+            for headers, delay in (
+                ({"Retry-After": "30"}, "30s"),
+                ({}, "unknown"),
+                ({"Retry-After": "unexpected value"}, "unknown"),
+            ):
+                with self.subTest(service=service, headers=headers):
+                    session = Mock()
+                    session.request.return_value = Mock(status_code=429, headers=headers)
+                    with self.assertRaisesRegex(HttpError, f"HTTP 429.*Retry-After={delay}") as error:
+                        request(session, service, "GET", "https://example.invalid")
+                    self.assertEqual(error.exception.status, 429)
+
+
 class History:
     def __init__(self):
         self.state = {}

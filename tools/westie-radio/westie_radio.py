@@ -10,6 +10,7 @@ from datetime import datetime
 from functools import partial
 
 from shared.google_drive import download_text, iter_folder_files
+from shared.http_headers import retry_after_for_log
 from shared.spotify import TrackOverrides, find_track
 from shared.spotify.client import (
     append_playlist_items,
@@ -30,8 +31,11 @@ class SyncError(Exception):
 
 
 class HttpError(SyncError):
-    def __init__(self, service, method, status):
-        super().__init__(f"{service} {method} returned HTTP {status}")
+    def __init__(self, service, method, status, *, retry_after=None):
+        message = f"{service} {method} returned HTTP {status}"
+        if retry_after is not None:
+            message += f" (Retry-After={retry_after})"
+        super().__init__(message)
         self.status = status
 
 
@@ -47,7 +51,10 @@ def request(session, service, method, url, *, timeout=30, **kwargs):
             "Reconnect Westie Radio and update SPOTIFY_REFRESH_TOKEN in Render."
         )
     if not 200 <= response.status_code < 300:
-        raise HttpError(service, method, response.status_code)
+        retry_after = None
+        if response.status_code == 429 and service in {"Spotify", "Spotify token", "TIDAL", "TIDAL token"}:
+            retry_after = retry_after_for_log(response.headers)
+        raise HttpError(service, method, response.status_code, retry_after=retry_after)
     return response
 
 

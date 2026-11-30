@@ -9,6 +9,7 @@ from functools import partial
 from urllib.parse import quote
 
 from shared.google_sheets import SPREADSHEETS_URL, batch_get_values, batch_update_raw_values
+from shared.http_headers import retry_after_for_log
 from shared.spotify import TrackOverrides, find_track
 from shared.spotify.client import (
     append_playlist_items,
@@ -88,8 +89,7 @@ def checked_json(response, operation):
             reason = error.get("reason") if isinstance(error, dict) else None
             if not isinstance(reason, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", reason):
                 reason = "unknown"
-            retry_after = response.headers.get("Retry-After", "")
-            delay = f"{retry_after}s" if re.fullmatch(r"[0-9]{1,10}", retry_after) else "unknown"
+            delay = retry_after_for_log(response.headers)
             raise SyncError(
                 f"{operation} failed (HTTP 429; reason={reason}; Retry-After={delay})."
             )
