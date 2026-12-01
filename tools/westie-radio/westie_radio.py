@@ -68,7 +68,7 @@ class Drive:
     def histories(self):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.folder):
             raise SyncError("Invalid history folder ID")
-        get = partial(request, self.reader, "Drive", "GET")
+        get = partial(request, self.reader, "Drive history listing", "GET")
         files = iter_folder_files(
             get, self.folder, "id,name,modifiedTime,mimeType,resourceKey", page_size=1000,
         )
@@ -79,15 +79,16 @@ class Drive:
         ]
 
     def download(self, item):
-        get = partial(request, self.reader, "Drive", "GET")
+        get = partial(request, self.reader, "Drive history download", "GET")
         return download_text(get, item["id"], resource_key=item.get("resourceKey"))
 
     def load(self):
-        return json.loads(self.download({"id": self.checkpoint}))
+        get = partial(request, self.reader, "Drive checkpoint read", "GET")
+        return json.loads(download_text(get, self.checkpoint))
 
     def save(self, state):
         request(
-            self.writer, "Drive", "PATCH",
+            self.writer, "Drive checkpoint write", "PATCH",
             f"https://www.googleapis.com/upload/drive/v3/files/{self.checkpoint}",
             params={"uploadType": "media", "supportsAllDrives": "true"},
             headers={"Content-Type": "application/json"},
