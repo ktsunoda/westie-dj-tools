@@ -25,6 +25,21 @@ class RequestTests(TestCase):
                     self.assertEqual(error.exception.status, 429)
 
 
+    def test_drive_http_errors_identify_the_operation(self):
+        session = Mock()
+        session.request.return_value = Mock(status_code=500)
+        drive = Drive(session, session, "history-folder", "checkpoint-file")
+        for operation, label in (
+            (drive.histories, "history listing GET"),
+            (lambda: drive.download({"id": "history-file"}), "history download GET"),
+            (drive.load, "checkpoint read GET"),
+            (lambda: drive.save({}), "checkpoint write PATCH"),
+        ):
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(HttpError, f"Drive {label} returned HTTP 500"):
+                    operation()
+
+
 class History:
     def __init__(self):
         self.state = {}
