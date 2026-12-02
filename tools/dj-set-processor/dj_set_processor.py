@@ -35,6 +35,7 @@ def main():
             return run_workflows(
                 list(drive.files()), drive.download, drive.rename, outputs,
                 check_spotify_auth=spotify.access_token if spotify is not None else None,
+                save_status=drive.save_status,
             )
     except Exception as error:
         logging.error("Job setup or Drive listing failed (%s)", type(error).__name__)

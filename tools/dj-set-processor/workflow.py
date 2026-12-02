@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from spotify_output import SpotifyReauthorizationRequired
@@ -15,7 +15,8 @@ LOGGER = logging.getLogger(__name__)
 TAG_GROUP = re.compile(r" (?P<group>\([^()]*\)|\[[^\[\]]*\])\.m3u$")
 SET_NAME = re.compile(r"(?P<date>[0-9]{4}\.[0-9]{2}\.[0-9]{2}) (?:(?P<part>[0-9]{2}) )?(?P<event>.+)")
 WORKFLOWS = ("DH", "SP")
-VALID_TOKENS = {code + marker for code in WORKFLOWS for marker in ("", " ✅", " ❌")}
+VALID_TOKENS = {code + marker for code in WORKFLOWS for marker in ("", " ✅", " ❌", " ⚠️")}
+STATUS_KEYS = {code: f"westie_djsp_{code}" for code in WORKFLOWS}
 SPOTIFY_BLOCKED = "SP ⛔️"
 VALID_TOKENS.add(SPOTIFY_BLOCKED)
 
@@ -29,6 +30,10 @@ class SetFile:
     played_on: date
     part: int | None
     event: str
+    statuses: dict[str, str] = field(default_factory=dict)
+
+    def status(self, token):
+        return self.statuses.get(STATUS_KEYS[token])
 
     @property
     def spotify_name(self):
@@ -39,12 +44,17 @@ class SetFile:
         return f"{self.stem} {self.delimiter}{'; '.join(tokens)}{closing}.m3u"
 
 
-def parse_filename(file_id, filename):
+def parse_filename(file_id, filename, statuses=None):
     group = TAG_GROUP.search(filename)
     if group is None:
         return None
     tokens = tuple(token.strip() for token in group["group"][1:-1].split(";"))
-    tokens = tuple(SPOTIFY_BLOCKED if token == "SP ⛔" else token for token in tokens)
+    tokens = tuple(
+        SPOTIFY_BLOCKED if token == "SP ⛔"
+        else token + "️" if token in {"DH ⚠", "SP ⚠"}
+        else token
+        for token in tokens
+    )
     if not any(token in WORKFLOWS or token == SPOTIFY_BLOCKED for token in tokens):
         return None
     if any(token not in VALID_TOKENS for token in tokens):
@@ -58,20 +68,20 @@ def parse_filename(file_id, filename):
         raise ValueError("Expected a date and event name")
     played_on = date.fromisoformat(fields["date"].replace(".", "-"))
     part = int(fields["part"]) if fields["part"] is not None else None
-    return SetFile(file_id, stem, group["group"][0], tokens, played_on, part, fields["event"].strip())
+    return SetFile(file_id, stem, group["group"][0], tokens, played_on, part, fields["event"].strip(), statuses or {})
 
 
-def run_workflows(files, download, rename, outputs, *, check_spotify_auth=None):
+def run_workflows(files, download, rename, outputs, *, save_status, check_spotify_auth=None):
     """Run configured output callbacks and return a process exit code.
 
-    Files are (Drive ID, filename) pairs. Each output receives a SetFile
-    and ordered parsed tracks. Callbacks raise on failure.
+    Files carry the Drive ID, filename, and app properties. Outputs must
+    call before_write before mutating the destination.
     """
     playlists = []
     failed = False
-    for file_id, filename in files:
+    for item in files:
         try:
-            playlist = parse_filename(file_id, filename)
+            playlist = parse_filename(*item)
         except ValueError:
             LOGGER.error("Filename validation failed")
             failed = True
@@ -101,7 +111,7 @@ def run_workflows(files, download, rename, outputs, *, check_spotify_auth=None):
     history_parts = {}
     if "DH" in outputs:
         for playlist in playlists:
-            if "DH" in playlist.tokens:
+            if "DH" in playlist.tokens and playlist.status("DH") is None:
                 key = (playlist.played_on, playlist.event)
                 history_parts.setdefault(key, Counter())[playlist.part] += 1
     ambiguous = {
@@ -115,8 +125,9 @@ def run_workflows(files, download, rename, outputs, *, check_spotify_auth=None):
     for playlist in playlists:
         tracks = None
         if (
-            ("DH" in playlist.tokens and "DH" in outputs)
-            or ("SP" in outputs and not spotify_blocked and not spotify_probe_failed
+            ("DH" in playlist.tokens and "DH" in outputs and playlist.status("DH") is None)
+            or ("SP" in outputs and playlist.status("SP") is None
+                and not spotify_blocked and not spotify_probe_failed
                 and ("SP" in playlist.tokens
                      or (spotify_recovered and SPOTIFY_BLOCKED in playlist.tokens)))
         ):
@@ -137,11 +148,31 @@ def run_workflows(files, download, rename, outputs, *, check_spotify_auth=None):
             if token not in outputs or (token == "SP" and spotify_probe_failed):
                 continue
             success = False
-            if token == "DH" and (playlist.played_on, playlist.event) in ambiguous:
+            review = False
+            started = False
+            status_failed = False
+            saved = playlist.status(token)
+
+            def before_write():
+                nonlocal started, status_failed
+                try:
+                    save_status(playlist.file_id, STATUS_KEYS[token], "pending")
+                except Exception:
+                    status_failed = True
+                    raise
+                started = True
+
+            if saved == "done":
+                # The output was confirmed in an earlier run; repair the filename only.
+                success = True
+            elif saved is not None:
+                LOGGER.error("%s has a pending destination write; verify the destination before retrying.", token)
+                review = True
+            elif token == "DH" and (playlist.played_on, playlist.event) in ambiguous:
                 LOGGER.error("DH ordering validation failed")
             elif tracks is not None and not (token == "SP" and spotify_blocked):
                 try:
-                    outputs[token](playlist, tracks)
+                    outputs[token](playlist, tracks, before_write=before_write)
                 except SpotifyReauthorizationRequired:
                     LOGGER.error(
                         "Spotify rejected the refresh token. Reauthorize Spotify to resume exports."
@@ -149,10 +180,28 @@ def run_workflows(files, download, rename, outputs, *, check_spotify_auth=None):
                     spotify_blocked = True
                     failed = True
                 except Exception:
-                    LOGGER.error("%s output failed", token)
+                    if status_failed:
+                        LOGGER.error("%s could not record pending status; no destination write sent.", token)
+                        failed = True
+                        continue
+                    review = started
+                    if review:
+                        LOGGER.error("%s write outcome uncertain; verify the destination before retrying.", token)
+                    else:
+                        LOGGER.error("%s output failed", token)
                 else:
+                    if started:
+                        try:
+                            save_status(playlist.file_id, STATUS_KEYS[token], "done")
+                        except Exception:
+                            LOGGER.error("%s completed, but its durable status could not be confirmed.", token)
+                            failed = True
+                            break
                     success = True
-            if token == "SP" and spotify_blocked:
+            if review:
+                failed = True
+                tokens[index] = f"{token} ⚠️"
+            elif token == "SP" and spotify_blocked and not success:
                 if original == SPOTIFY_BLOCKED:
                     continue
                 tokens[index] = SPOTIFY_BLOCKED

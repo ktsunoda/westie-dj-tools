@@ -20,7 +20,26 @@ Use a UTF-8 VirtualDJ `.m3u` export with `#EXTVDJ` metadata. Put it directly in 
 
 Files with no pending tags are skipped. The processor handles older dates first and sorts parts of the same event and date numerically. Tag all parts before a run if their relative order matters.
 
-After an attempt, the processor renames the file with `✅` for success or `❌` for failure. For example, `[DH ✅; SP ❌]` means Sheets succeeded and Spotify needs review. Remove just the relevant emoji to request that workflow again. A retry can append the same plays or create another Spotify playlist with the same name. If the output succeeded but the Drive rename failed, check the destination before retrying. Spotify may skip unmatched tracks and reports the count in its logs.
+The file name shows each workflow's outcome:
+
+- `✅`: confirmed complete. If the Drive rename failed after completion was
+  recorded, the next run repairs the name without repeating the output.
+- `❌`: failed before attempting the destination write. Fix the reported cause,
+  then remove just that emoji to try again.
+- `⚠️`: a destination write may have landed. Inspect the destination before
+  taking action. For `DH`, check the affected history rows; for `SP`, check
+  whether a playlist was created and which tracks it contains. If complete,
+  mark the workflow `✅` manually. If the output is absent or you have cleaned up
+  any partial output and want to rerun, move the original out of the watched
+  folder, then upload a **new** file (not a Drive copy) with only that workflow
+  marked pending. Removing the warning from the original does not bypass the guard.
+
+The processor stores its progress per workflow as private app properties on the
+original Drive file. Use the same Google credential configuration on each run,
+run only one writer, and do not copy or re-upload older files just to reset their
+status. The guard cannot identify already-ambiguous writes from before this
+change: review those affected files at their destinations before retrying.
+Spotify may skip unmatched tracks and reports the count in its logs.
 
 `SP ⛔️` means Spotify rejected the refresh token. The first detection fails the run so Render can send its usual failure email. As long as a blocked tag exists, each run checks authorization once before processing exports and stays quiet if Spotify still rejects the token. Update the Spotify refresh token in Render and leave the blocked tags in place. The next scheduled run with working authorization retries them automatically. History imports can continue during the outage.
 

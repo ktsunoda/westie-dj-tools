@@ -20,6 +20,9 @@ class FakeAPIs:
         self.sheet_writes = []
         self.playlists = []
         self.renames = []
+        self.statuses = {}
+        self.reject_status = None
+        self.lose_sheet_reply = False
         self.row_count = 2
         self.current_file = None
         self.fail_spotify_items = False
@@ -42,7 +45,8 @@ class FakeAPIs:
             files = list(self.files.items())
             page = files[1:] if query.get("pageToken") else files[:1]
             payload = {"files": [
-                {"id": file_id, "name": name, "mimeType": "audio/x-mpegurl"}
+                {"id": file_id, "name": name, "mimeType": "audio/x-mpegurl",
+                 "appProperties": self.statuses.get(file_id, {})}
                 for file_id, name in page
             ]}
             if len(files) > 1 and not query.get("pageToken"):
@@ -60,9 +64,18 @@ class FakeAPIs:
                 )
                 return self.response(text=contents)
             if method == "PATCH":
+                body = json.loads(request.body)
+                if "appProperties" in body:
+                    assert query["fields"] == ["appProperties"]
+                    values = body["appProperties"]
+                    if self.reject_status in values.values():
+                        return self.response({"error": "status rejected"}, status=503)
+                    statuses = self.statuses.setdefault(file_id, {})
+                    statuses.update(values)
+                    return self.response({"appProperties": statuses})
                 if file_id == self.fail_rename_for:
                     return self.response({"error": "rename rejected"}, status=403)
-                name = json.loads(request.body)["name"]
+                name = body["name"]
                 self.files[file_id] = name
                 self.renames.append((file_id, name))
                 return self.response({"name": name})
@@ -92,7 +105,7 @@ class FakeAPIs:
             self.actions.append((self.current_file, "DH"))
             self.sheet_writes.append(requests)
             self.row_count += len(next(r["updateCells"]["rows"] for r in requests if "updateCells" in r))
-            return self.response({})
+            return self.response({}, status=503 if self.lose_sheet_reply else 200)
         raise AssertionError(f"Unexpected Sheets request {method} {path}")
 
     def spotify(self, method, path, request):
@@ -274,17 +287,21 @@ class CronIntegrationTests(unittest.TestCase):
                 self.assertEqual(highlight["range"]["endColumnIndex"], 12)
                 self.assertFalse(any("repeatCell" in request for request in other))
 
-    def test_spotify_write_failure_saves_red_x_and_history_still_runs(self):
+    def test_partial_spotify_write_requires_review_and_history_still_runs(self):
         api = FakeAPIs({"mixed": "2026.10.10 Example [SP; DH].m3u"})
         api.fail_spotify_items = True
         self.assertEqual(self.run_cron(api), 1)
         self.assertEqual(api.actions, [("mixed", "DH")])
         self.assertEqual(api.renames, [
-            ("mixed", "2026.10.10 Example [SP ❌; DH].m3u"),
-            ("mixed", "2026.10.10 Example [SP ❌; DH ✅].m3u"),
+            ("mixed", "2026.10.10 Example [SP ⚠️; DH].m3u"),
+            ("mixed", "2026.10.10 Example [SP ⚠️; DH ✅].m3u"),
         ])
         self.assertEqual(self.run_cron(api), 0)
+        api.files["mixed"] = "2026.10.10 Example [SP; DH ✅].m3u"
+        api.fail_spotify_items = False
+        self.assertEqual(self.run_cron(api), 1)
         self.assertEqual((len(api.playlists), len(api.sheet_writes)), (1, 1))
+        self.assertEqual(api.files["mixed"], "2026.10.10 Example [SP ⚠️; DH ✅].m3u")
 
     def test_missing_year_template_saves_red_x_and_spotify_still_runs(self):
         api = FakeAPIs({"mixed": "2099.10.10 Example [DH; SP].m3u"})
@@ -307,3 +324,48 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(api.actions, [("stuck", "DH"), ("next", "DH")])
         self.assertEqual(api.files["stuck"], "2026.10.10 Example [DH; SP].m3u")
         self.assertEqual(api.files["next"], "2026.10.11 Example [DH ✅].m3u")
+
+        api.fail_rename_for = None
+        self.assertEqual(self.run_cron(api), 0)
+        self.assertEqual(api.actions, [("stuck", "DH"), ("next", "DH"), ("stuck", "SP")])
+        self.assertEqual(api.files["stuck"], "2026.10.10 Example [DH ✅; SP ✅].m3u")
+
+    def test_completed_spotify_is_not_recreated_after_failed_rename(self):
+        api = FakeAPIs({"stuck": "2026.10.10 Example [SP].m3u"})
+        api.fail_rename_for = "stuck"
+        self.assertEqual(self.run_cron(api), 1)
+        self.assertEqual(api.files["stuck"], "2026.10.10 Example [SP].m3u")
+        api.fail_rename_for = None
+        self.assertEqual(self.run_cron(api), 0)
+        self.assertEqual(api.files["stuck"], "2026.10.10 Example [SP ✅].m3u")
+        self.assertEqual(len(api.playlists), 1)
+        self.assertEqual(api.downloads, ["stuck"])
+
+    def test_uncertain_sheets_write_stays_blocked_after_manual_tag_reset(self):
+        api = FakeAPIs({"id": "2026.10.10 Example [DH].m3u"})
+        api.lose_sheet_reply = True
+        self.assertEqual(self.run_cron(api), 1)
+        self.assertEqual(api.files["id"], "2026.10.10 Example [DH ⚠️].m3u")
+        api.files["id"] = "2026.10.10 Example [DH].m3u"
+        api.lose_sheet_reply = False
+        self.assertEqual(self.run_cron(api), 1)
+        self.assertEqual(api.files["id"], "2026.10.10 Example [DH ⚠️].m3u")
+        self.assertEqual(len(api.sheet_writes), 1)
+        self.assertEqual(api.downloads, ["id"])
+
+    def test_no_destination_write_if_pending_status_cannot_be_recorded(self):
+        api = FakeAPIs({"id": "2026.10.10 Example [DH; SP].m3u"})
+        api.reject_status = "pending"
+        self.assertEqual(self.run_cron(api), 1)
+        self.assertFalse(api.actions)
+        self.assertFalse(api.playlists)
+
+    def test_uncertain_completion_status_never_repeats_output(self):
+        api = FakeAPIs({"id": "2026.10.10 Example [SP].m3u"})
+        api.reject_status = "done"
+        self.assertEqual(self.run_cron(api), 1)
+        self.assertEqual(api.files["id"], "2026.10.10 Example [SP].m3u")
+        api.reject_status = None
+        self.assertEqual(self.run_cron(api), 1)
+        self.assertEqual(api.files["id"], "2026.10.10 Example [SP ⚠️].m3u")
+        self.assertEqual(len(api.playlists), 1)

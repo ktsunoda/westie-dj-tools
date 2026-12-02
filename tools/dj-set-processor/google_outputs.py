@@ -26,12 +26,22 @@ class DriveFolder:
         return response
 
     def files(self):
-        for item in iter_folder_files(self._get, self.folder_id, "id,name,mimeType"):
+        for item in iter_folder_files(self._get, self.folder_id, "id,name,mimeType,appProperties"):
             if not item["mimeType"].startswith("application/vnd.google-apps."):
-                yield item["id"], item["name"]
+                yield item["id"], item["name"], item.get("appProperties", {})
 
     def download(self, file_id):
         return download_text(self._get, file_id)
+
+    def save_status(self, file_id, key, status):
+        response = self.session.patch(
+            f"{DRIVE_FILES_URL}/{file_id}",
+            params={"supportsAllDrives": "true", "fields": "appProperties"},
+            json={"appProperties": {key: status}}, timeout=30,
+        )
+        response.raise_for_status()
+        if response.json().get("appProperties", {}).get(key) != status:
+            raise ValueError("Drive did not confirm workflow status")
 
     def rename(self, file_id, name):
         response = self.session.patch(
@@ -84,7 +94,7 @@ class HistorySheet:
         response.raise_for_status()
         return response.json()
 
-    def __call__(self, playlist, tracks):
+    def __call__(self, playlist, tracks, *, before_write=lambda: None):
         year = str(playlist.played_on.year)
         sheets = self.read(params={"fields": "sheets(properties(sheetId,title,gridProperties))"})
         tabs = {s["properties"]["title"]: s["properties"] for s in sheets["sheets"]}
@@ -176,5 +186,6 @@ class HistorySheet:
                 }}},
                 "fields": "userEnteredFormat.backgroundColorStyle",
             }})
+        before_write()
         response = self.session.post(self.url + ":batchUpdate", json={"requests": requests}, timeout=30)
         response.raise_for_status()
