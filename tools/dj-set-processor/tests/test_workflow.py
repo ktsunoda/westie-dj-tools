@@ -16,7 +16,7 @@ class WorkflowTests(unittest.TestCase):
         result = run_workflows(
             [("id", "2026.10.10 Event [DH; SP].m3u")],
             Mock(return_value="track.mp3\ntrack.mp3"), rename,
-            {"DH": history, "SP": spotify},
+            {"DH": history, "SP": spotify}, save_status=Mock(),
         )
         self.assertEqual(result, 1)
         self.assertEqual(rename.call_args_list, [
@@ -30,7 +30,7 @@ class WorkflowTests(unittest.TestCase):
         result = run_workflows(
             [("id", "2026.10.10 Event (DH; SP).m3u")],
             Mock(return_value="track.mp3"), Mock(side_effect=OSError),
-            {"DH": Mock(), "SP": spotify},
+            {"DH": Mock(), "SP": spotify}, save_status=Mock(),
         )
         self.assertEqual(result, 1)
         spotify.assert_not_called()
@@ -45,7 +45,7 @@ class WorkflowTests(unittest.TestCase):
                 ("one", "2026.10.10 01 Event (DH).m3u"),
                 ("done", "2026.10.12 Event [DH ✅; SP ❌].m3u"),
             ],
-            download, Mock(), {"DH": history, "SP": spotify},
+            download, Mock(), {"DH": history, "SP": spotify}, save_status=Mock(),
         )
         self.assertEqual(result, 0)
         self.assertEqual(download.call_args_list, [call("one"), call("two")])
@@ -56,7 +56,7 @@ class WorkflowTests(unittest.TestCase):
         history = Mock()
         result = run_workflows(
             [("id", "2026.10.10 Event (DH).m3u")],
-            Mock(return_value="#EXTM3U"), rename, {"DH": history},
+            Mock(return_value="#EXTM3U"), rename, {"DH": history}, save_status=Mock(),
         )
         self.assertEqual(result, 1)
         rename.assert_called_once_with("id", "2026.10.10 Event (DH ❌).m3u")

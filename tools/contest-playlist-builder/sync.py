@@ -1,5 +1,6 @@
 """Build Spotify contest playlists by division from DJ History."""
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -28,6 +29,7 @@ DIVISIONS = {
 }
 STATE = "'Spotify Sync State'"
 FAILED = "'Failed Searches'"
+PENDING_HEADER = "Pending Playlist Write"
 
 
 class SyncError(Exception):
@@ -172,6 +174,33 @@ class Spotify:
         search_title = re.sub(r"\s*\(explicit\)$", "", title, flags=re.IGNORECASE).strip() or title
         return find_track(api, artist, search_title, "", duration_ms=duration_ms)
 
+    def tail(self, playlist, count):
+        path = f"playlists/{playlist}"
+
+        def snapshot():
+            return self.request("GET", path, "Spotify playlist snapshot",
+                                params={"fields": "snapshot_id"})["snapshot_id"]
+
+        def page(offset, limit):
+            return self.request("GET", path + "/items", "Spotify playlist items",
+                                params={"offset": offset, "limit": limit})
+
+        before = snapshot()
+        total = page(0, 1)["total"]
+        offset = max(0, total - count)
+        uris = []
+        while offset < total:
+            limit = min(50, total - offset)
+            result = page(offset, limit)
+            rows = result["items"]
+            if result["total"] != total or len(rows) != limit:
+                raise SyncError("Spotify playlist changed or returned an incomplete page.")
+            uris.extend((row.get("item") or row.get("track") or {}).get("uri") for row in rows)
+            offset += len(rows)
+        if snapshot() != before:
+            raise SyncError("Spotify playlist changed during the retry check. Run the check again.")
+        return uris
+
     def add(self, playlist, tracks):
         api = partial(self.request, operation="Spotify playlist append")
         for batch in playlist_item_batches(tracks):
@@ -196,6 +225,36 @@ def read_counters(state_rows):
     if missing := DIVISIONS.keys() - counters.keys():
         raise SyncError(f"Missing Spotify Sync State rows for {', '.join(sorted(missing))}.")
     return counters
+
+
+def read_pending(state_rows):
+    column = [row[2] if len(row) > 2 else "" for row in state_rows]
+    header = column[0]
+    if header != PENDING_HEADER:
+        if any(value != "" for value in column):
+            raise SyncError(f"Spotify Sync State column C is in use; reserve it for {PENDING_HEADER}.")
+        return {}, False
+    pending = {}
+    for row_number, (row, value) in enumerate(zip(state_rows[1:], column[1:]), 2):
+        if value == "":
+            continue
+        try:
+            marker = json.loads(value)
+            if (row[0] not in DIVISIONS or not isinstance(marker, dict)
+                    or set(marker) != {"through_row", "tracks", "playlist", "fingerprint"}
+                    or type(marker["through_row"]) is not int or marker["through_row"] < 2
+                    or type(marker["tracks"]) is not int or marker["tracks"] < 0
+                    or not re.fullmatch(r"[A-Za-z0-9]{22}", marker["playlist"])
+                    or not re.fullmatch(r"[0-9a-f]{64}", marker["fingerprint"])):
+                raise ValueError
+        except (IndexError, TypeError, ValueError):
+            raise SyncError(f"Invalid pending playlist write at Spotify Sync State!C{row_number}.") from None
+        pending[row[0]] = marker
+    return pending, True
+
+
+def track_fingerprint(tracks):
+    return hashlib.sha256(json.dumps(tracks, separators=(",", ":")).encode()).hexdigest()
 
 
 def duration_milliseconds(value):
@@ -274,7 +333,77 @@ def source_lists(sheets, source, *, durations=None):
     return build_lists(rows)
 
 
-def sync(sheets, spotify, source, output, *, playlist_ids=None, check=False, summary=False, overrides=None):
+def resolve_track(spotify, artist, title, durations, lookup_override):
+    title = cell_text(title).strip()
+    duration_ms = matching_duration(durations.get((cell_text(artist), title), ()))
+    uri = spotify.search(artist, title, duration_ms=duration_ms)
+    if uri is None and lookup_override is not None:
+        uri = lookup_override(cell_text(artist), title)
+    return uri
+
+
+def tail_overlap(pending, tail):
+    """Length of longest ordered prefix of pending at the end of the playlist."""
+    if not pending:
+        return 0
+    borders = [0] * len(pending)
+    for index in range(1, len(pending)):
+        size = borders[index - 1]
+        while size and pending[index] != pending[size]:
+            size = borders[size - 1]
+        borders[index] = size + (pending[index] == pending[size])
+    size = 0
+    for uri in tail:
+        while size and (size == len(pending) or uri != pending[size]):
+            size = borders[size - 1]
+        if uri == pending[size]:
+            size += 1
+    return size
+
+
+def check_retry(spotify, playlist_ids, lists, previous, counters, durations, overrides, pending_writes):
+    def read_override(artist, title):
+        return overrides.load().get((artist, title))
+
+    for division, old in zip(DIVISIONS, previous):
+        _, last = counters[division]
+        # Normal sync overwrites rebuilt rows in place without clearing the old tail.
+        rows = lists[division] + old[len(lists[division]):]
+        pending = [row for row in rows[last - 1:] if len(row) >= 2 and all(row[:2])]
+        marker = pending_writes.get(division)
+        if not pending and marker is None:
+            logging.info("%s: no pending song rows (saved row %d)", division, last)
+            continue
+        resolved = [
+            resolve_track(spotify, artist, title, durations, read_override if overrides else None)
+            for artist, title, *_ in pending
+        ]
+        tracks = [uri for uri in resolved if uri]
+        if marker is not None:
+            logging.warning("%s: interrupted write recorded for %d tracks through row %d",
+                            division, marker["tracks"], marker["through_row"])
+            if (marker["playlist"] != playlist_ids[division]
+                    or marker["through_row"] != len(rows) + 1
+                    or marker["fingerprint"] != track_fingerprint(tracks)):
+                logging.warning("%s: retry candidates differ from the recorded attempt; "
+                                "the comparison cannot verify what previously landed", division)
+        if not tracks:
+            logging.warning("%s: %d pending songs, none resolved; no comparison possible",
+                            division, len(pending))
+            continue
+        tail = spotify.tail(playlist_ids[division], len(tracks))
+        overlap = tail_overlap(tracks, tail)
+        needs_review = marker is not None or overlap or None in tail or len(tracks) != len(pending)
+        log = logging.warning if needs_review else logging.info
+        log("%s: %d/%d resolved tracks match the playlist tail in order "
+            "(%d unresolved songs, %d unreadable playlist items)%s",
+            division, overlap, len(tracks), len(pending) - len(tracks), tail.count(None),
+            "; review before retrying" if needs_review else "")
+    logging.info("Read-only check complete. No match does not prove a retry is safe.")
+
+
+def sync(sheets, spotify, source, output, *, playlist_ids=None, check=False, summary=False,
+         retry_check=False, overrides=None):
     if not (check or summary) and playlist_ids is None:
         raise SyncError("Spotify playlist targets are required for sync.")
     durations = {}
@@ -286,8 +415,14 @@ def sync(sheets, spotify, source, output, *, playlist_ids=None, check=False, sum
         return
 
     ranges = {division: f"'{division}'!A2:B" for division in DIVISIONS}
-    state_rows, *division_rows = sheets.read(output, [f"{STATE}!A:B", *ranges.values()])
+    state_range = "A:B" if check else "A:C"
+    state_rows, *division_rows = sheets.read(output, [f"{STATE}!{state_range}", *ranges.values()])
     counters = read_counters(state_rows)
+    pending_writes, has_pending_header = ({}, False) if check else read_pending(state_rows)
+    if pending_writes and not retry_check:
+        divisions = ", ".join(pending_writes)
+        raise SyncError(f"Interrupted playlist write needs review for {divisions}; "
+                        "run --retry-check before retrying.")
     for division, old in zip(DIVISIONS, division_rows):
         _, last = counters[division]
         prefix_length = last - 1
@@ -300,7 +435,16 @@ def sync(sheets, spotify, source, output, *, playlist_ids=None, check=False, sum
                          division, last, len(lists[division]) - prefix_length)
     if check:
         return
+    if retry_check:
+        return check_retry(spotify, playlist_ids, lists, division_rows, counters, durations,
+                           overrides, pending_writes)
 
+    # A formula can look empty in an unformatted values response.
+    [column] = sheets.read(output, [f"{STATE}!C:C"], render_option="FORMULA")
+    header = PENDING_HEADER if has_pending_header else ""
+    if any(row and row[0] != (header if index == 0 else "")
+           for index, row in enumerate(column)):
+        raise SyncError(f"Spotify Sync State column C is in use; reserve it for {PENDING_HEADER}.")
     sheets.write(output, {ranges[division]: rows for division, rows in lists.items() if rows})
     # Re-read so existing tail rows are retained, as with Apps Script's in-place writes.
     refreshed = sheets.read(output, list(ranges.values()))
@@ -314,19 +458,35 @@ def sync(sheets, spotify, source, output, *, playlist_ids=None, check=False, sum
             if len(row) < 2 or not all(row[:2]):
                 continue
             artist, title = row[:2]
+            uri = resolve_track(spotify, artist, title, durations,
+                                overrides.resolve_miss if overrides is not None else None)
             title = cell_text(title).strip()
-            duration_ms = matching_duration(durations.get((cell_text(artist), title), ()))
-            uri = spotify.search(artist, title, duration_ms=duration_ms)
-            if uri is None and overrides is not None:
-                uri = overrides.resolve_miss(cell_text(artist), title)
             if uri:
                 tracks.append(uri)
             else:
                 failures.append([division, artist, title, datetime.now(timezone.utc).isoformat()])
+        through_row = len(rows) + 1
+        has_external_writes = bool(tracks or (failures and overrides is None))
+        if has_external_writes:
+            marker = json.dumps({
+                "through_row": through_row,
+                "tracks": len(tracks),
+                "playlist": playlist_ids[division],
+                "fingerprint": track_fingerprint(tracks),
+            }, separators=(",", ":"))
+            updates = {f"{STATE}!C{state_row}": [[marker]]}
+            if not has_pending_header:
+                updates[f"{STATE}!C1"] = [[PENDING_HEADER]]
+            sheets.write(output, updates)
+            has_pending_header = True
         if overrides is None:
             sheets.append_failures(output, failures)
         spotify.add(playlist_ids[division], tracks)
-        sheets.write(output, {f"{STATE}!B{state_row}": [[len(rows) + 1]]})
+        if has_external_writes:
+            # Checkpoint and marker clear must succeed together in one Sheets write.
+            sheets.write(output, {f"{STATE}!B{state_row}:C{state_row}": [[through_row, ""]]})
+        else:
+            sheets.write(output, {f"{STATE}!B{state_row}": [[through_row]]})
         logging.info("%s: %d added, %d failed, saved row %d",
                      division, len(tracks), len(failures), len(rows) + 1)
 
@@ -340,6 +500,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="Compare saved prefixes without writing")
+    modes.add_argument("--retry-check", action="store_true",
+                       help="Compare pending tracks with playlist tails without writing")
     modes.add_argument("--summary", action="store_true", help="Refresh Summary only")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -349,14 +511,16 @@ def main():
             playlist_ids = load_playlist_ids(os.environ.get("SPOTIFY_PLAYLIST_IDS"))
         credentials = Credentials.from_service_account_file(
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"],
-            scopes=["https://www.googleapis.com/auth/spreadsheets"],
+            scopes=["https://www.googleapis.com/auth/spreadsheets"
+                    + (".readonly" if args.retry_check else "")],
         )
         with AuthorizedSession(credentials) as google, requests.Session() as spotify:
             overrides = TrackOverrides.from_env(google) if playlist_ids else None
             matcher = Spotify(spotify)
             sync(Sheets(google), matcher, os.environ["SOURCE_SHEET_ID"],
                  os.environ["OUTPUT_SHEET_ID"], playlist_ids=playlist_ids,
-                 check=args.check, summary=args.summary, overrides=overrides)
+                 check=args.check, summary=args.summary, retry_check=args.retry_check,
+                 overrides=overrides)
     except KeyError as error:
         logging.error("Missing configuration or API response field: %s", error.args[0])
         return 1

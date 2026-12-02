@@ -1,8 +1,11 @@
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
-from sync import DIVISIONS, Spotify, SyncError, checked_json, load_playlist_ids, matching_duration, source_lists, sync
+from sync import (
+    DIVISIONS, PENDING_HEADER, Spotify, SyncError, checked_json, load_playlist_ids, matching_duration,
+    source_lists, sync, tail_overlap,
+)
 
 
 def history(artist, title, label):
@@ -48,6 +51,75 @@ class SyncTests(unittest.TestCase):
         self.sheets.write.assert_not_called()
         self.spotify.search.assert_not_called()
 
+    def test_retry_check_uses_override_without_writing_and_keeps_old_tail(self):
+        old = self.original
+        old[4] += [["B", "stale row overwritten"], ["C", "old tail"], ["D", "old tail"]]
+        old[0] = [["A", "Old"]]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *old]]
+        self.spotify.search.side_effect = ["old", "new", None, None]
+        self.spotify.tail.side_effect = [["unrelated"], ["unrelated", "new"]]
+        overrides = Mock()
+        overrides.load.return_value = {("D", "old tail"): "override"}
+        with self.assertLogs(level="INFO") as logs:
+            sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids,
+                 retry_check=True, overrides=overrides)
+        self.assertIn("All Star: 1/2 resolved tracks match the playlist tail in order "
+                      "(1 unresolved songs, 0 unreadable playlist items); review before retrying",
+                      "\n".join(logs.output))
+        self.assertEqual([call.args for call in self.spotify.search.call_args_list],
+                         [("A", "Old"), ("B", "New (Clean edit)"), ("C", "Missing"), ("D", "old tail")])
+        self.spotify.tail.assert_has_calls([
+            call(self.playlist_ids["Newcomer"], 1), call(self.playlist_ids["All Star"], 2)])
+        self.sheets.write.assert_not_called()
+        self.sheets.append_failures.assert_not_called()
+        overrides.resolve_miss.assert_not_called()
+        self.spotify.add.assert_not_called()
+
+    def test_retry_check_refuses_changed_saved_prefix_before_spotify(self):
+        self.original[4] = [["Other", "Old"]]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original]]
+        with self.assertRaisesRegex(SyncError, "All Star.*saved sheet row 2"):
+            sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids,
+                 retry_check=True)
+        self.spotify.search.assert_not_called()
+        self.spotify.tail.assert_not_called()
+        self.sheets.write.assert_not_called()
+
+    def test_tail_overlap_uses_order_suffix_and_occurrences(self):
+        self.assertEqual(tail_overlap(["a", "b", "a"], ["x", "a", "b", "a"]), 3)
+        self.assertEqual(tail_overlap(["a", "b", "a"], ["x", "a", "b"]), 2)
+        self.assertEqual(tail_overlap(["a", "b", "a"], ["a", "b", "a", "b"]), 2)
+        self.assertEqual(tail_overlap(["a", "b", "a"], ["a", "b", "a", "x"]), 0)
+        self.assertEqual(tail_overlap(["a", "a", "b"], [None, "a", "a"]), 2)
+        self.assertEqual(tail_overlap(["a"], []), 0)
+        self.assertEqual(tail_overlap([], ["a"]), 0)
+
+    def test_spotify_tail_reads_only_needed_pages(self):
+        spotify = Spotify(Mock())
+        spotify.request = Mock(side_effect=[
+            {"snapshot_id": "s"},
+            {"total": 120},
+            {"total": 120, "items": [{"item": {"uri": str(i)}} for i in range(67, 117)]},
+            {"total": 120, "items": [{"item": None}, {"track": {"uri": "legacy"}}, {"item": {"uri": "last"}}]},
+            {"snapshot_id": "s"},
+        ])
+        self.assertEqual(spotify.tail("id", 53), [str(i) for i in range(67, 117)] + [None, "legacy", "last"])
+        self.assertEqual(spotify.request.call_args_list, [
+            call("GET", "playlists/id", "Spotify playlist snapshot", params={"fields": "snapshot_id"}),
+            call("GET", "playlists/id/items", "Spotify playlist items", params={"offset": 0, "limit": 1}),
+            call("GET", "playlists/id/items", "Spotify playlist items", params={"offset": 67, "limit": 50}),
+            call("GET", "playlists/id/items", "Spotify playlist items", params={"offset": 117, "limit": 3}),
+            call("GET", "playlists/id", "Spotify playlist snapshot", params={"fields": "snapshot_id"}),
+        ])
+
+    def test_spotify_tail_rejects_changed_snapshot(self):
+        spotify = Spotify(Mock())
+        spotify.request = Mock(side_effect=[
+            {"snapshot_id": "first"}, {"total": 0}, {"snapshot_id": "second"},
+        ])
+        with self.assertRaisesRegex(SyncError, "playlist changed"):
+            spotify.tail("id", 1)
+
     def test_source_uses_competition_header_on_each_year_tab(self):
         self.sheets.tabs.return_value = {"2025", "2026"}
         older = ["Artist", "Title", *[""] * 8, "Competition"]
@@ -84,7 +156,7 @@ class SyncTests(unittest.TestCase):
         self.history[1][2][2] = 210 / 86400
         refreshed = [[], [], [], [], [["A", "Old"], ["B", "New (Clean edit)"], ["C", "Missing"]], []]
         self.history[1][0][10] = "All Star"
-        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original, []], refreshed]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original, []], [[]], refreshed]
         self.spotify.search.side_effect = ["spotify:track:new", None]
         sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
         self.assertEqual([call.kwargs["duration_ms"] for call in self.spotify.search.call_args_list],
@@ -114,7 +186,7 @@ class SyncTests(unittest.TestCase):
     def test_resumes_at_next_row_and_updates_existing_counter(self):
         self.history[1][0][10] = "All Star"
         refreshed = [[], [], [], [], [["A", "Old"], ["B", "New (Clean edit)"], ["C", "Missing"]], []]
-        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original, []], refreshed]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original, []], [[]], refreshed]
         self.spotify.search.side_effect = ["spotify:track:new", None]
         sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
         self.assertEqual([call.args for call in self.spotify.search.call_args_list],
@@ -123,12 +195,12 @@ class SyncTests(unittest.TestCase):
         self.spotify.add.assert_called_once_with(self.playlist_ids["All Star"], ["spotify:track:new"])
         self.assertEqual(self.sheets.append_failures.call_args.args[1][0][:3],
                          ["All Star", "C", "Missing"])
-        self.sheets.write.assert_called_with("output", {"'Spotify Sync State'!B3": [[4]]})
+        self.sheets.write.assert_called_with("output", {"'Spotify Sync State'!B3:C3": [[4, ""]]})
 
     def test_checks_shared_overrides_only_for_spotify_misses(self):
         self.history[1][0][10] = "All Star"
         refreshed = [[], [], [], [], [["A", "Old"], ["B", "New (Clean edit)"], ["C", "Missing"]], []]
-        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original], refreshed]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original], [[]], refreshed]
         self.spotify.search.side_effect = ["spotify:track:new", None]
         overrides = Mock()
         overrides.resolve_miss.return_value = "spotify:track:override"
@@ -145,11 +217,59 @@ class SyncTests(unittest.TestCase):
     def test_append_error_leaves_existing_counter(self):
         self.history[1] = self.history[1][1:2]
         refreshed = [[], [], [], [], [["A", "Old"], ["B", "New (Clean edit)"]], []]
-        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original, []], refreshed]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original, []], [[]], refreshed]
+        self.spotify.search.return_value = "spotify:track:new"
         self.spotify.add.side_effect = SyncError("Spotify playlist append failed")
         with self.assertRaisesRegex(SyncError, "playlist append"):
             sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
-        self.sheets.write.assert_called_once_with("output", {"'All Star'!A2:B": refreshed[4]})
+        writes = [request.args[1] for request in self.sheets.write.call_args_list]
+        self.assertEqual(writes[0], {"'All Star'!A2:B": refreshed[4]})
+        self.assertEqual(writes[1]["'Spotify Sync State'!C1"], [[PENDING_HEADER]])
+        self.assertEqual(json.loads(writes[1]["'Spotify Sync State'!C3"][0][0])["through_row"], 3)
+        self.assertEqual(len(writes), 2)
+
+    def test_failed_checkpoint_blocks_second_attempt_before_any_write(self):
+        self.history[1] = self.history[1][1:2]
+        refreshed = [[], [], [], [], [["A", "Old"], ["B", "New (Clean edit)"]], []]
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original],
+                                       [[]], refreshed]
+        self.sheets.write.side_effect = [None, None, SyncError("checkpoint unavailable")]
+        self.spotify.search.return_value = "spotify:track:new"
+        with self.assertRaisesRegex(SyncError, "checkpoint unavailable"):
+            sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
+        marker = self.sheets.write.call_args_list[1].args[1]["'Spotify Sync State'!C3"][0][0]
+        self.state[0].append(PENDING_HEADER)
+        self.state[2].append(marker)
+        self.sheets.reset_mock()
+        self.spotify.reset_mock()
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *refreshed]]
+        with self.assertRaisesRegex(SyncError, "Interrupted playlist write needs review for All Star"):
+            sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
+        self.sheets.write.assert_not_called()
+        self.spotify.search.assert_not_called()
+        self.spotify.add.assert_not_called()
+        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *refreshed]]
+        self.spotify.tail.return_value = ["spotify:track:new"]
+        with self.assertLogs(level="INFO") as logs:
+            sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids,
+                 retry_check=True)
+        self.assertIn("interrupted write recorded for 1 tracks through row 3", "\n".join(logs.output))
+        self.assertIn("1/1 resolved tracks match", "\n".join(logs.output))
+        self.sheets.write.assert_not_called()
+        self.spotify.add.assert_not_called()
+
+    def test_sync_preserves_a_formula_that_looks_empty_in_reserved_column(self):
+        for header in ("", PENDING_HEADER):
+            with self.subTest(header=header):
+                self.state[0][2:] = [header]
+                self.sheets.read.side_effect = [
+                    self.headers, self.history, [self.state, *self.original],
+                    [[[header], ['=""']]],
+                ]
+                with self.assertRaisesRegex(SyncError, "column C is in use"):
+                    sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
+                self.sheets.write.assert_not_called()
+                self.spotify.add.assert_not_called()
 
     def test_playlist_config_requires_six_distinct_ids(self):
         self.assertEqual(load_playlist_ids(json.dumps(self.playlist_ids)), self.playlist_ids)

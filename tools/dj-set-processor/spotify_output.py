@@ -61,7 +61,7 @@ class SpotifyPlaylist:
             return self.overrides.resolve_miss(artist, title)
         return uri
 
-    def __call__(self, playlist, tracks):
+    def __call__(self, playlist, tracks, *, before_write=lambda: None):
         token = self.access_token()
         cache = {}
         uris = []
@@ -84,6 +84,7 @@ class SpotifyPlaylist:
         first_play_time = tracks[0].get("play_time", "").strip()
         if first_play_time:
             name = f"{name} ({first_play_time})"
+        before_write()
         result = self.api(
             "POST", "/me/playlists", token,
             json={"name": name, "public": False, "description": ""},
