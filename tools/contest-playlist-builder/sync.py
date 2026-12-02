@@ -439,11 +439,12 @@ def sync(sheets, spotify, source, output, *, playlist_ids=None, check=False, sum
         return check_retry(spotify, playlist_ids, lists, division_rows, counters, durations,
                            overrides, pending_writes)
 
-    if not has_pending_header:
-        # A formula can look empty in an unformatted values response.
-        [column] = sheets.read(output, [f"{STATE}!C:C"], render_option="FORMULA")
-        if any(row and row[0] != "" for row in column):
-            raise SyncError(f"Spotify Sync State column C is in use; reserve it for {PENDING_HEADER}.")
+    # A formula can look empty in an unformatted values response.
+    [column] = sheets.read(output, [f"{STATE}!C:C"], render_option="FORMULA")
+    header = PENDING_HEADER if has_pending_header else ""
+    if any(row and row[0] != (header if index == 0 else "")
+           for index, row in enumerate(column)):
+        raise SyncError(f"Spotify Sync State column C is in use; reserve it for {PENDING_HEADER}.")
     sheets.write(output, {ranges[division]: rows for division, rows in lists.items() if rows})
     # Re-read so existing tail rows are retained, as with Apps Script's in-place writes.
     refreshed = sheets.read(output, list(ranges.values()))

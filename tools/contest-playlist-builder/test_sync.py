@@ -259,12 +259,17 @@ class SyncTests(unittest.TestCase):
         self.spotify.add.assert_not_called()
 
     def test_sync_preserves_a_formula_that_looks_empty_in_reserved_column(self):
-        self.sheets.read.side_effect = [self.headers, self.history, [self.state, *self.original],
-                                       [[["=IF(TRUE,\"\",1)"]]]]
-        with self.assertRaisesRegex(SyncError, "column C is in use"):
-            sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
-        self.sheets.write.assert_not_called()
-        self.spotify.add.assert_not_called()
+        for header in ("", PENDING_HEADER):
+            with self.subTest(header=header):
+                self.state[0][2:] = [header]
+                self.sheets.read.side_effect = [
+                    self.headers, self.history, [self.state, *self.original],
+                    [[[header], ['=""']]],
+                ]
+                with self.assertRaisesRegex(SyncError, "column C is in use"):
+                    sync(self.sheets, self.spotify, "source", "output", playlist_ids=self.playlist_ids)
+                self.sheets.write.assert_not_called()
+                self.spotify.add.assert_not_called()
 
     def test_playlist_config_requires_six_distinct_ids(self):
         self.assertEqual(load_playlist_ids(json.dumps(self.playlist_ids)), self.playlist_ids)
