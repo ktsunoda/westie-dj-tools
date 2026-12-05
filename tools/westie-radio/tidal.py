@@ -90,7 +90,7 @@ class Tidal:
         )
 
     def search_candidates(self, query, *, unqualified):
-        response = self.api("GET", "/searchResults", params={
+        response = self.api("GET", "/searchResults", operation="catalog search", params={
             "filter[query]": query,
             "countryCode": self.country,
             "include": "tracks,tracks.artists,tracks.albums",
@@ -139,7 +139,7 @@ class Tidal:
         seen = set()
         rows = []
         while True:
-            page = self.api("GET", self.path, params=params).json()
+            page = self.api("GET", self.path, operation="playlist items read", params=params).json()
             rows.extend(page["data"])
             next_link = page.get("links", {}).get("next")
             if not next_link:

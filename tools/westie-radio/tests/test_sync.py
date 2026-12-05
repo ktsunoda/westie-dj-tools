@@ -20,10 +20,32 @@ class RequestTests(TestCase):
                 with self.subTest(service=service, headers=headers):
                     session = Mock()
                     session.request.return_value = Mock(status_code=429, headers=headers)
-                    with self.assertRaisesRegex(HttpError, f"HTTP 429.*Retry-After={delay}") as error:
+                    with patch("westie_radio.sleep"), self.assertRaisesRegex(
+                        HttpError, f"HTTP 429.*Retry-After={delay}"
+                    ) as error:
                         request(session, service, "GET", "https://example.invalid")
                     self.assertEqual(error.exception.status, 429)
 
+
+    @patch("westie_radio.sleep")
+    def test_tidal_get_retries_after_server_delay(self, sleep):
+        session = Mock()
+        success = Mock(status_code=200)
+        session.request.side_effect = [Mock(status_code=429, headers={"Retry-After": "4"}), success]
+        self.assertIs(request(session, "TIDAL", "GET", "https://example.invalid",
+                              operation="playlist items read"), success)
+        sleep.assert_called_once_with(4)
+
+    @patch("westie_radio.sleep")
+    def test_tidal_does_not_retry_writes_or_wait_past_budget(self, sleep):
+        for method, delay in (("POST", "4"), ("GET", "31")):
+            with self.subTest(method=method):
+                session = Mock()
+                session.request.return_value = Mock(status_code=429, headers={"Retry-After": delay})
+                with self.assertRaises(HttpError):
+                    request(session, "TIDAL", method, "https://example.invalid")
+                self.assertEqual(session.request.call_count, 1)
+        sleep.assert_not_called()
 
     def test_drive_http_errors_identify_the_operation(self):
         session = Mock()

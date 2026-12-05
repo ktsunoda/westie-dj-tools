@@ -3,6 +3,11 @@
 import re
 
 
-def retry_after_for_log(headers):
+def retry_after_seconds(headers):
     delay = headers.get("Retry-After", "")
-    return f"{delay}s" if re.fullmatch(r"[0-9]{1,10}", delay) else "unknown"
+    return int(delay) if re.fullmatch(r"[0-9]{1,10}", delay) else None
+
+
+def retry_after_for_log(headers):
+    delay = retry_after_seconds(headers)
+    return f"{delay}s" if delay is not None else "unknown"

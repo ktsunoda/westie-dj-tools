@@ -8,9 +8,10 @@ import re
 from collections import Counter
 from datetime import datetime
 from functools import partial
+from time import sleep
 
 from shared.google_drive import download_text, iter_folder_files
-from shared.http_headers import retry_after_for_log
+from shared.http_headers import retry_after_for_log, retry_after_seconds
 from shared.spotify import TrackOverrides, find_track
 from shared.spotify.client import (
     append_playlist_items,
@@ -39,12 +40,24 @@ class HttpError(SyncError):
         self.status = status
 
 
-def request(session, service, method, url, *, timeout=30, **kwargs):
+def request(session, service, method, url, *, timeout=30, operation=None, **kwargs):
     # Keep request URLs, response bodies and credentials out of errors and logs.
-    try:
-        response = session.request(method, url, timeout=timeout, **kwargs)
-    except Exception:
-        raise SyncError(f"{service} {method} request failed") from None
+    label = f"{service} {operation}" if operation else service
+    wait_budget = 30
+    for attempt in range(3):
+        try:
+            response = session.request(method, url, timeout=timeout, **kwargs)
+        except Exception:
+            raise SyncError(f"{label} {method} request failed") from None
+        if service != "TIDAL" or method != "GET" or response.status_code != 429:
+            break
+        delay = retry_after_seconds(response.headers)
+        delay = 2 ** (attempt + 1) if delay is None else max(1, delay)
+        if attempt == 2 or delay > wait_budget:
+            break
+        LOG.warning("%s rate-limited; retrying in %ss (retry %s/2)", label, delay, attempt + 1)
+        sleep(delay)
+        wait_budget -= delay
     if service == "Spotify token" and is_invalid_grant(response):
         raise SyncError(
             "Spotify authorization expired or was revoked. "
@@ -54,7 +67,7 @@ def request(session, service, method, url, *, timeout=30, **kwargs):
         retry_after = None
         if response.status_code == 429 and service in {"Spotify", "Spotify token", "TIDAL", "TIDAL token"}:
             retry_after = retry_after_for_log(response.headers)
-        raise HttpError(service, method, response.status_code, retry_after=retry_after)
+        raise HttpError(label, method, response.status_code, retry_after=retry_after)
     return response
 
 
