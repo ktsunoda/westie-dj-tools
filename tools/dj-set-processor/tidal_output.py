@@ -1,4 +1,4 @@
-"""Create an unlisted TIDAL playlist from a VirtualDJ set."""
+"""Create a public TIDAL playlist from a VirtualDJ set."""
 
 import logging
 import os
@@ -112,7 +112,7 @@ class TidalPlaylist:
             raise ValueError("TIDAL found no matching tracks")
 
         before_write()
-        playlist_id = catalog.create_playlist(playlist_title(playlist, tracks))
+        playlist_id = catalog.create_playlist(playlist_title(playlist, tracks), access_type="PUBLIC")
         destination = Tidal(self.request, playlist_id, catalog.country)
         for start in range(0, len(ids), MAX_PLAYLIST_APPEND_ITEMS):
             destination.append(ids[start:start + MAX_PLAYLIST_APPEND_ITEMS])

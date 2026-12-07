@@ -66,10 +66,10 @@ class Tidal:
     def api(self, method, path, **options):
         return self.request(method, API_ROOT + path, **options)
 
-    def create_playlist(self, name):
+    def create_playlist(self, name, *, access_type):
         response = self.api("POST", "/playlists", operation="playlist creation", json={
             "data": {"type": "playlists", "attributes": {
-                "name": name, "description": "", "accessType": "UNLISTED",
+                "name": name, "description": "", "accessType": access_type,
             }},
         })
         return response.json()["data"]["id"]
