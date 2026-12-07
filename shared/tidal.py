@@ -10,6 +10,7 @@ from shared.track_overrides import SpreadsheetTrackOverrides
 
 API_ROOT = "https://openapi.tidal.com/v2"
 MAX_SEARCH_REQUESTS = 4
+MAX_PLAYLIST_APPEND_ITEMS = 50
 DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
 
 

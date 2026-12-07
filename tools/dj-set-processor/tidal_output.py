@@ -6,13 +6,12 @@ from functools import partial
 
 from playlist_output import ReauthorizationRequired, playlist_title
 from shared.http_retry import request_with_read_retries
-from shared.tidal import Tidal
+from shared.tidal import MAX_PLAYLIST_APPEND_ITEMS, Tidal
 
 LOGGER = logging.getLogger(__name__)
 SETTINGS = ("TIDAL_CLIENT_ID", "TIDAL_REFRESH_TOKEN", "TIDAL_COUNTRY_CODE")
 TOKEN_URL = "https://auth.tidal.com/v1/oauth2/token"
 JSON_API = "application/vnd.api+json"
-BATCH_SIZE = 100
 
 
 def log_api_error(response, operation, access_token):
@@ -115,6 +114,6 @@ class TidalPlaylist:
         before_write()
         playlist_id = catalog.create_playlist(playlist_title(playlist, tracks))
         destination = Tidal(self.request, playlist_id, catalog.country)
-        for start in range(0, len(ids), BATCH_SIZE):
-            destination.append(ids[start:start + BATCH_SIZE])
+        for start in range(0, len(ids), MAX_PLAYLIST_APPEND_ITEMS):
+            destination.append(ids[start:start + MAX_PLAYLIST_APPEND_ITEMS])
         LOGGER.info("TIDAL playlist created (%s added, %s unmatched)", len(ids), eligible - len(ids))

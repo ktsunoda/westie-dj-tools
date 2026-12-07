@@ -169,6 +169,9 @@ class FakeAPIs:
             return self.response({"data": {"id": "test-tidal-playlist"}}, status=201)
         if method == "POST" and path == "/v2/playlists/test-tidal-playlist/relationships/items":
             self.tidal_append_requests += 1
+            items = json.loads(request.body)["data"]
+            if not 1 <= len(items) <= 50:
+                return self.response({}, status=400)
             if self.tidal_append_error:
                 return self.response({"errors": [{
                     "code": "invalidItem", "detail": "Invalid item test-tidal-access",
@@ -176,7 +179,7 @@ class FakeAPIs:
                     "meta": {"ignored": "unlogged field"},
                 }]}, status=400)
             self.actions.append((self.current_file, "TP"))
-            self.tidal_items.append(json.loads(request.body)["data"])
+            self.tidal_items.append(items)
             return self.response({})
         raise AssertionError(f"Unexpected TIDAL request {method} {path}")
 
@@ -221,9 +224,9 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(api.tidal_playlists, [{"data": {"type": "playlists", "attributes": {
             "name": "2026.10.10 Example (8:00 PM)", "accessType": "UNLISTED", "description": "",
         }}}])
-        self.assertEqual(api.tidal_items, [[{"type": "tracks", "id": "42"}] * size for size in (100, 1)])
+        self.assertEqual(api.tidal_items, [[{"type": "tracks", "id": "42"}] * size for size in (50, 50, 1)])
         self.assertEqual(api.actions, [
-            ("mixed", "TP"), ("mixed", "TP"), ("mixed", "DH"), ("mixed", "SP"), ("mixed", "SP"),
+            ("mixed", "TP"), ("mixed", "TP"), ("mixed", "TP"), ("mixed", "DH"), ("mixed", "SP"), ("mixed", "SP"),
         ])
         self.assertEqual(api.files["mixed"], "2026.10.10 01 Example [TP ✅; DH ✅; SP ✅].m3u")
         self.assertEqual(self.run_cron(api, tidal=True), 0)

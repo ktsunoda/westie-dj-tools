@@ -30,6 +30,22 @@ class TidalPlaylist(Playlist):
 
 
 class TidalTests(TestCase):
+    def test_sync_appends_in_batches_of_at_most_fifty(self):
+        history = History()
+        history.text *= 101
+        playlist = TidalPlaylist()
+        batch_sizes = []
+
+        def record_append(ids):
+            batch_sizes.append(len(ids))
+            TidalPlaylist.append(playlist, ids)
+
+        with patch.object(playlist, "append", side_effect=record_append):
+            sync(history, playlist, tidal=True)
+        self.assertEqual(batch_sizes, [50, 50, 1])
+        self.assertEqual(playlist.uris, ["repeat"] * 101)
+        self.assertEqual(history.state["positions"]["late"], 101)
+
     def test_catalog_search_keeps_requested_version(self):
         request = Mock()
         artist = {"id": "artist", "type": "artists", "attributes": {"name": "Artist"}}
