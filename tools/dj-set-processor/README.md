@@ -18,7 +18,7 @@ Use a UTF-8 VirtualDJ `.m3u` export with `#EXTVDJ` metadata. Put it directly in 
 | `SP` | Create a Spotify playlist named `YYYY.MM.DD Event (HH:MM)` from matched plays. The time comes from the first track. If that track has no recorded local time, the name ends with the event. |
 | `DH; SP` or `SP; DH` | Run both in the listed order. |
 
-Files with no pending tags are skipped. The processor handles older dates first and sorts parts of the same event and date numerically. Tag all parts before a run if their relative order matters.
+The processor handles older dates first and sorts parts of the same event and date numerically. Tag all parts before a run if their relative order matters. A failed History import pauses later History imports in the same run. A file marked `DH ❌` or `DH ⚠️` holds that place in the queue on later runs. Deferred files keep their pending `DH` tags, and Spotify exports on later files can still run. Watch for the queue warning in the logs. The warning alone does not fail subsequent runs.
 
 The file name shows each workflow's outcome:
 

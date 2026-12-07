@@ -13,6 +13,17 @@ HEADERS = [
 ]
 
 
+class HistoryOutputError(ValueError):
+    """A history error with a diagnostic safe for job logs."""
+
+
+def error_kind(error):
+    response = getattr(error, "response", None)
+    if response is not None and isinstance(response.status_code, int):
+        return f"HTTP {response.status_code}"
+    return type(error).__name__
+
+
 class DriveFolder:
     def __init__(self, session, folder_id):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
@@ -73,7 +84,7 @@ def song_key(song, artist):
 def bumper_song_keys(rows):
     headers = [str(value).strip().casefold() for value in rows[0]] if rows else []
     if headers.count("song") != 1 or headers.count("artist") != 1:
-        raise ValueError("Bumper Music needs one Song header and one Artist header in row 1")
+        raise HistoryOutputError("Bumper Music needs one Song header and one Artist header in row 1")
     song_column = headers.index("song")
     artist_column = headers.index("artist")
     return {
@@ -89,10 +100,14 @@ class HistorySheet:
         self.session = session
         self.url = f"{SPREADSHEETS_URL}/{workbook_id}"
 
-    def read(self, path="", *, params):
-        response = self.session.get(self.url + path, params=params, timeout=30)
-        response.raise_for_status()
-        return response.json()
+    def read(self, path="", *, params, operation="read year tabs"):
+        try:
+            response = self.session.get(self.url + path, params=params, timeout=30)
+            response.raise_for_status()
+            return response.json()
+        except Exception as error:
+            stage = "read History sheet values" if path == "/values:batchGet" else operation
+            raise HistoryOutputError(f"Google Sheets could not {stage} ({error_kind(error)})") from error
 
     def __call__(self, playlist, tracks, *, before_write=lambda: None):
         year = str(playlist.played_on.year)
@@ -101,7 +116,7 @@ class HistorySheet:
         current = tabs.get(year)
         source = current or tabs.get(str(int(year) - 1))
         if source is None:
-            raise ValueError("Previous year template is missing")
+            raise HistoryOutputError(f"Previous year template {int(year) - 1} is missing")
         source_id = source["sheetId"]
         source_year = source["title"]
         existing, layout, events, bumper = batch_get_values(
@@ -112,7 +127,7 @@ class HistorySheet:
         )
         if (len(layout) < 2 or layout[0] != HEADERS or len(layout[1]) < len(HEADERS)
                 or any(not str(layout[1][i]).startswith("=") for i in (5, 6, 7, 8, 11))):
-            raise ValueError("Year tab template differs from the expected layout")
+            raise HistoryOutputError(f"Year tab {source_year} has unexpected headers or row 2 formulas")
         venues = {row[0].strip().casefold(): row[0] for row in events if row}
         venue_key = playlist.event.casefold()
         if venue_key not in venues and venue_key == "asc":
@@ -136,6 +151,7 @@ class HistorySheet:
             while target in ids:
                 target = randbelow(2_000_000_000) + 1
             dimensions = self.read(
+                operation="read template dimensions",
                 params={
                     "ranges": [f"'{source_year}'!A1:L2"],
                     "fields": "sheets(data(columnMetadata(pixelSize),rowMetadata(pixelSize)))",
@@ -161,6 +177,9 @@ class HistorySheet:
         rows = []
         matches = []
         for offset, track in enumerate(tracks):
+            missing = [key for key in ("artist", "title", "duration_seconds") if key not in track]
+            if missing:
+                raise HistoryOutputError(f"Track {offset + 1} is missing {', '.join(missing)}")
             artist, song = track["artist"], track["title"]
             minutes, seconds = divmod(round(track["duration_seconds"]), 60)
             row = [{"stringValue": artist}, {"stringValue": song},
@@ -187,5 +206,8 @@ class HistorySheet:
                 "fields": "userEnteredFormat.backgroundColorStyle",
             }})
         before_write()
-        response = self.session.post(self.url + ":batchUpdate", json={"requests": requests}, timeout=30)
-        response.raise_for_status()
+        try:
+            response = self.session.post(self.url + ":batchUpdate", json={"requests": requests}, timeout=30)
+            response.raise_for_status()
+        except Exception as error:
+            raise HistoryOutputError(f"Google Sheets batch write failed ({error_kind(error)})") from error

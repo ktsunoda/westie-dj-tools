@@ -178,7 +178,8 @@ class CronIntegrationTests(unittest.TestCase):
         api.files["new"] = "2026.10.11 Example [DH; SP].m3u"
         with self.assertLogs("workflow", level="INFO") as logs:
             self.assertEqual(self.run_cron(api), 0)
-        self.assertEqual(logs.output, ["INFO:workflow:Spotify authorization is still blocked"])
+        self.assertIn("INFO:workflow:Spotify authorization is still blocked", logs.output)
+        self.assertTrue(all(line.startswith("INFO:") for line in logs.output))
         self.assertEqual(api.spotify_refreshes, 2)
         self.assertEqual(api.actions, [("mixed", "DH"), ("new", "DH")])
         self.assertEqual(api.files["new"], "2026.10.11 Example [DH ✅; SP ⛔️].m3u")
@@ -314,21 +315,44 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(self.run_cron(api), 0)
         self.assertEqual((len(api.playlists), len(api.sheet_writes)), (1, 0))
 
-    def test_rename_failure_stops_file_but_other_files_continue(self):
+    def test_history_rename_failure_pauses_queue_until_status_is_repaired(self):
         api = FakeAPIs({
             "stuck": "2026.10.10 Example [DH; SP].m3u",
             "next": "2026.10.11 Example [DH].m3u",
         })
         api.fail_rename_for = "stuck"
         self.assertEqual(self.run_cron(api), 1)
-        self.assertEqual(api.actions, [("stuck", "DH"), ("next", "DH")])
+        self.assertEqual(api.actions, [("stuck", "DH")])
         self.assertEqual(api.files["stuck"], "2026.10.10 Example [DH; SP].m3u")
-        self.assertEqual(api.files["next"], "2026.10.11 Example [DH ✅].m3u")
+        self.assertEqual(api.files["next"], "2026.10.11 Example [DH].m3u")
 
         api.fail_rename_for = None
         self.assertEqual(self.run_cron(api), 0)
-        self.assertEqual(api.actions, [("stuck", "DH"), ("next", "DH"), ("stuck", "SP")])
+        self.assertEqual(api.actions, [("stuck", "DH"), ("stuck", "SP"), ("next", "DH")])
         self.assertEqual(api.files["stuck"], "2026.10.10 Example [DH ✅; SP ✅].m3u")
+
+    def test_failed_history_holds_later_parts_across_runs_while_spotify_continues(self):
+        api = FakeAPIs({
+            "later": "2026.10.10 02 Example [DH; SP].m3u",
+            "part1": "2026.10.10 01 Example [DH].m3u",
+        })
+        good_headers = api.bumper_rows
+        api.bumper_rows = [["Wrong"]]
+        with self.assertLogs("workflow", level="ERROR") as logs:
+            self.assertEqual(self.run_cron(api), 1)
+        self.assertIn("Bumper Music needs one Song header", logs.output[0])
+        self.assertIn("2026.10.10 01 Example", logs.output[0])
+        self.assertEqual(api.actions, [("later", "SP")])
+        self.assertEqual(api.files["later"], "2026.10.10 02 Example [DH; SP ✅].m3u")
+
+        api.bumper_rows = good_headers
+        api.downloads.clear()
+        self.assertEqual(self.run_cron(api), 0)
+        self.assertEqual(api.downloads, [])
+
+        api.files["part1"] = "2026.10.10 01 Example [DH].m3u"
+        self.assertEqual(self.run_cron(api), 0)
+        self.assertEqual(api.actions, [("later", "SP"), ("part1", "DH"), ("later", "DH")])
 
     def test_completed_spotify_is_not_recreated_after_failed_rename(self):
         api = FakeAPIs({"stuck": "2026.10.10 Example [SP].m3u"})
@@ -342,10 +366,13 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(api.downloads, ["stuck"])
 
     def test_uncertain_sheets_write_stays_blocked_after_manual_tag_reset(self):
-        api = FakeAPIs({"id": "2026.10.10 Example [DH].m3u"})
+        api = FakeAPIs({"id": "2026.10.10 Example [DH].m3u",
+                        "next": "2026.10.11 Example [DH].m3u"})
         api.lose_sheet_reply = True
         self.assertEqual(self.run_cron(api), 1)
         self.assertEqual(api.files["id"], "2026.10.10 Example [DH ⚠️].m3u")
+        self.assertEqual(self.run_cron(api), 0)
+        self.assertEqual(api.files["next"], "2026.10.11 Example [DH].m3u")
         api.files["id"] = "2026.10.10 Example [DH].m3u"
         api.lose_sheet_reply = False
         self.assertEqual(self.run_cron(api), 1)
