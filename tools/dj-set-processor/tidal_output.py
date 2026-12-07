@@ -15,6 +15,33 @@ JSON_API = "application/vnd.api+json"
 BATCH_SIZE = 100
 
 
+def log_api_error(response, operation, access_token):
+    LOGGER.error("TIDAL %s failed (HTTP %s)", operation, response.status_code)
+    try:
+        payload = response.json()
+    except ValueError:
+        return
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list):
+        return
+    for error in errors[:3]:
+        if not isinstance(error, dict):
+            continue
+        source = error.get("source")
+        fields = {
+            "code": error.get("code"),
+            "detail": error.get("detail"),
+            "pointer": source.get("pointer") if isinstance(source, dict) else None,
+            "id": error.get("id"),
+        }
+        summary = {
+            key: value.replace(access_token, "[redacted]")[:400]
+            for key, value in fields.items() if isinstance(value, str) and value
+        }
+        if summary:
+            LOGGER.error("TIDAL %s error details %r", operation, summary)
+
+
 class TidalPlaylist:
     def __init__(self, session, overrides=None):
         self.session = session
@@ -49,14 +76,15 @@ class TidalPlaylist:
         self.token = tokens["access_token"]
         return self.token
 
-    def request(self, method, url, *, operation="playlist request", **options):
+    def request(self, method, url, *, operation="playlist item append", **options):
+        token = self.access_token()
         send = partial(self.session.request, method, url, headers={
-            "Authorization": f"Bearer {self.access_token()}",
+            "Authorization": f"Bearer {token}",
             "Accept": JSON_API, "Content-Type": JSON_API,
         }, timeout=30, **options)
         response = request_with_read_retries(send, method, label=f"TIDAL {operation}", logger=LOGGER)
         if not response.ok:
-            LOGGER.error("TIDAL %s failed (HTTP %s)", operation, response.status_code)
+            log_api_error(response, operation, token)
         response.raise_for_status()
         return response
 

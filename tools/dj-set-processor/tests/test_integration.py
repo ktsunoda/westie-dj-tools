@@ -170,7 +170,11 @@ class FakeAPIs:
         if method == "POST" and path == "/v2/playlists/test-tidal-playlist/relationships/items":
             self.tidal_append_requests += 1
             if self.tidal_append_error:
-                return self.response({}, status=503)
+                return self.response({"errors": [{
+                    "code": "invalidItem", "detail": "Invalid item test-tidal-access",
+                    "source": {"pointer": "/data/0"}, "id": "error-123",
+                    "meta": {"ignored": "unlogged field"},
+                }]}, status=400)
             self.actions.append((self.current_file, "TP"))
             self.tidal_items.append(json.loads(request.body)["data"])
             return self.response({})
@@ -249,7 +253,14 @@ class CronIntegrationTests(unittest.TestCase):
     def test_all_playlists_tag_records_success_and_uncertain_write_separately(self):
         api = FakeAPIs({"mixed": "2026.10.10 Example [AP; DH].m3u"})
         api.tidal_append_error = True
-        self.assertEqual(self.run_cron(api, tidal=True), 1)
+        with self.assertLogs("tidal_output", level="ERROR") as logs:
+            self.assertEqual(self.run_cron(api, tidal=True), 1)
+        self.assertIn("playlist item append failed (HTTP 400)", logs.output[0])
+        self.assertIn("invalidItem", logs.output[1])
+        self.assertIn("Invalid item [redacted]", logs.output[1])
+        self.assertIn("/data/0", logs.output[1])
+        self.assertIn("error-123", logs.output[1])
+        self.assertNotIn("unlogged field", "\n".join(logs.output))
         self.assertEqual(api.files["mixed"], "2026.10.10 Example [SP ✅; TP ⚠️; DH ✅].m3u")
         self.assertEqual(self.run_cron(api, tidal=True), 0)
         self.assertEqual(len(api.tidal_playlists), 1)
