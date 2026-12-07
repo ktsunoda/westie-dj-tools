@@ -51,7 +51,8 @@ def parse_filename(file_id, filename, statuses=None):
     group = TAG_GROUP.search(filename)
     if group is None:
         return None
-    tokens = tuple(token.strip() for token in group["group"][1:-1].split(";"))
+    tags = (token.strip() for token in group["group"][1:-1].split(";"))
+    tokens = tuple(code for tag in tags for code in (("SP", "TP") if tag == "AP" else (tag,)))
     tokens = tuple(
         token + "️" if token + "️" in VALID_TOKENS
         else token

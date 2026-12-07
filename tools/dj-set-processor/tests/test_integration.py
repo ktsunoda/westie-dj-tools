@@ -229,13 +229,14 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(api.files["mixed"], "2026.10.10 Example [TP ✅; DH ✅; SP ✅].m3u")
         self.assertEqual(api.actions, [("mixed", "DH"), ("mixed", "SP"), ("mixed", "TP")])
 
-    def test_failed_tidal_append_requires_review_and_does_not_recreate_playlist(self):
-        api = FakeAPIs({"mixed": "2026.10.10 Example [TP; DH].m3u"})
+    def test_all_playlists_tag_records_success_and_uncertain_write_separately(self):
+        api = FakeAPIs({"mixed": "2026.10.10 Example [AP; DH].m3u"})
         api.tidal_append_error = True
         self.assertEqual(self.run_cron(api, tidal=True), 1)
-        self.assertEqual(api.files["mixed"], "2026.10.10 Example [TP ⚠️; DH ✅].m3u")
+        self.assertEqual(api.files["mixed"], "2026.10.10 Example [SP ✅; TP ⚠️; DH ✅].m3u")
         self.assertEqual(self.run_cron(api, tidal=True), 0)
         self.assertEqual(len(api.tidal_playlists), 1)
+        self.assertEqual(len(api.playlists), 1)
 
     def test_spotify_reauthorization_blocks_once_then_recovers(self):
         api = FakeAPIs({
