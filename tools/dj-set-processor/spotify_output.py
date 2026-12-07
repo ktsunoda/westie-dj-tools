@@ -4,6 +4,7 @@ import logging
 import os
 from functools import partial
 
+from playlist_output import ReauthorizationRequired, playlist_title
 from shared.spotify import find_track
 from shared.spotify.client import (
     append_playlist_items,
@@ -15,10 +16,6 @@ from shared.spotify.client import (
 
 LOGGER = logging.getLogger(__name__)
 SETTINGS = ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN")
-
-
-class SpotifyReauthorizationRequired(Exception):
-    """Spotify rejected the configured refresh token with invalid_grant."""
 
 
 class SpotifyPlaylist:
@@ -38,7 +35,7 @@ class SpotifyPlaylist:
         )
         if response.status_code != 200:
             if is_invalid_grant(response):
-                raise SpotifyReauthorizationRequired
+                raise ReauthorizationRequired
             LOGGER.error("Spotify token refresh failed (HTTP %s)", response.status_code)
             response.raise_for_status()
         tokens = response.json()
@@ -80,14 +77,10 @@ class SpotifyPlaylist:
         if not uris:
             LOGGER.error("Spotify found no matching tracks (%s unmatched)", unmatched)
             raise ValueError("Spotify found no matching tracks")
-        name = playlist.spotify_name
-        first_play_time = tracks[0].get("play_time", "").strip()
-        if first_play_time:
-            name = f"{name} ({first_play_time})"
         before_write()
         result = self.api(
             "POST", "/me/playlists", token,
-            json={"name": name, "public": False, "description": ""},
+            json={"name": playlist_title(playlist, tracks), "public": False, "description": ""},
         )
         playlist_id = result["id"]
         api = partial(self.api, access_token=token)

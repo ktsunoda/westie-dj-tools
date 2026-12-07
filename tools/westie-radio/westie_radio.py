@@ -20,7 +20,7 @@ from shared.spotify.client import (
     request_spotify,
 )
 from shared.virtualdj import parse_m3u
-from tidal import Tidal, TidalTrackOverrides
+from shared.tidal import Tidal, TidalTrackOverrides
 
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)

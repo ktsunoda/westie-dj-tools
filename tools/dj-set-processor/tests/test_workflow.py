@@ -7,9 +7,16 @@ TRACK = "#EXTVDJ:<artist>Example Artist</artist>\ntrack.mp3\n"
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_all_playlists_tag_expands_in_place(self):
+        playlist = parse_filename("id", "2026.10.10 Event [DH; AP].m3u")
+        self.assertEqual(playlist.tokens, ("DH", "SP", "TP"))
+        for tags in ("AP; SP", "TP ✅; AP", "AP; AP"):
+            with self.subTest(tags=tags), self.assertRaisesRegex(ValueError, "Duplicate workflow token"):
+                parse_filename("id", f"2026.10.10 Event [{tags}].m3u")
+
     def test_playlist_name_omits_sequence_and_tags(self):
         playlist = parse_filename("id", "2026.10.10 01 Atlanta Swing Classic [DH ✅; SP].m3u")
-        self.assertEqual(playlist.spotify_name, "2026.10.10 Atlanta Swing Classic")
+        self.assertEqual(playlist.playlist_name, "2026.10.10 Atlanta Swing Classic")
 
     def test_failed_output_is_saved_before_other_output_runs(self):
         rename = Mock()

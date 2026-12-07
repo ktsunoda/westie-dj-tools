@@ -2,7 +2,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from test_sync import History, Playlist
-from tidal import Tidal, TidalTrackOverrides
+from shared.tidal import Tidal, TidalTrackOverrides
 from westie_radio import HttpError, SyncError, sync
 
 
