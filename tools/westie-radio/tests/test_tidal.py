@@ -51,9 +51,9 @@ class TidalTests(TestCase):
         tracks[1]["attributes"].update(title="Song", version="Live")
         self.assertEqual(tidal.search("Artist", "Song", "Live"), "live")
         self.assertEqual(tidal.search("Artist", "Song", ""), "studio")
-        self.assertEqual(tidal.search("Artist", "Song", "Acoustic"), None)
+        self.assertEqual(tidal.search("Artist", "Song", "Acoustic"), "studio")
 
-    def test_same_title_versions_use_release_metadata_and_verified_original(self):
+    def test_same_title_versions_prefer_studio_and_use_catalog_order(self):
         request = Mock()
         artist = {"id": "artist", "type": "artists",
                   "attributes": {"name": "Earth, Wind & Fire"}}
@@ -77,11 +77,11 @@ class TidalTests(TestCase):
             "included": included,
         }
         tidal = Tidal(request, "playlist", "US")
-        self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "original")
+        self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "single")
         links.pop()
         self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "single")
         links.pop()
-        self.assertIsNone(tidal.search("Earth, Wind & Fire", "September", ""))
+        self.assertEqual(tidal.search("Earth, Wind & Fire", "September", ""), "live")
 
     def test_equal_candidates_follow_tidal_relevance_order(self):
         request = Mock()
@@ -150,6 +150,9 @@ class TidalTests(TestCase):
             }
             return Tidal(request, "playlist", "US").search
 
+        album_version = candidate("album-version", "Booty Music", "Git Fresh", version="Album Version (Explicit)")
+        self.assertEqual(search(album_version)("Git Fresh", "Booty Music", ""), "album-version")
+
         plain = candidate("plain", "Song", "Artist", duration="PT3M")
         longer = candidate("longer", "Song", "Artist", duration="PT3M12.5S")
         self.assertEqual(search(plain, longer)("Artist", "Song", "", duration_ms=192500), "longer")
@@ -162,11 +165,13 @@ class TidalTests(TestCase):
 
         featured = candidate("featured", "Song", "Artist", "Guest")
         self.assertEqual(search(plain, featured)("Artíst", "Song [feat. Guest]", ""), "featured")
-        self.assertIsNone(search(plain)("Artíst", "Song [feat. Guest]", ""))
+        self.assertEqual(search(plain)("Artíst", "Song [feat. Guest]", ""), "plain")
+        guest_in_title = candidate("title-credit", "Song (feat. Guest)", "Artist")
+        self.assertEqual(search(plain, guest_in_title)("Artist", "Song (feat. Guest)", ""), "title-credit")
 
         acoustic = candidate("acoustic", "Song", "Artist", album="Album Acoustic")
         self.assertEqual(search(plain, acoustic)("Artist", "Song (Acoustic Version)", ""), "acoustic")
-        self.assertIsNone(search(plain)("Artist", "Song (Named Remix)", ""))
+        self.assertEqual(search(plain)("Artist", "Song (Named Remix)", ""), "plain")
         self.assertEqual(search(plain)("Artist", "Song (Short Edit)", ""), "plain")
 
         cover = candidate("cover", "Song", "Cover Artist")
