@@ -1,6 +1,6 @@
 # DJ Set Processor
 
-Turn VirtualDJ history files in Google Drive into a play history in Google Sheets, a Spotify playlist, or both. A filename tag tells the processor what to do and records the result. Run it locally or on a schedule.
+Turn VirtualDJ history files in Google Drive into a play history in Google Sheets or playlists on Spotify and TIDAL. Filename tags select the outputs and record their results. Run it locally or on a schedule.
 
 ## Tag a set
 
@@ -16,7 +16,8 @@ Use a UTF-8 VirtualDJ `.m3u` export with `#EXTVDJ` metadata. Put it directly in 
 | --- | --- |
 | `DH` | Append plays to the tab for the filename's year, preserving order and repeats. |
 | `SP` | Create a Spotify playlist named `YYYY.MM.DD Event (HH:MM)` from matched plays. The time comes from the first track. If that track has no recorded local time, the name ends with the event. |
-| `DH; SP` or `SP; DH` | Run both in the listed order. |
+| `TP` | Create an unlisted TIDAL playlist using the same naming and start time as Spotify. |
+| `DH; SP; TP` | Run the selected outputs in the listed order. |
 
 The processor handles older dates first and sorts parts of the same event and date numerically. Tag all parts before a run if their relative order matters. A failed History import pauses later History imports in the same run. A file marked `DH ❌` or `DH ⚠️` holds that place in the queue on later runs. Deferred files keep their pending `DH` tags, and Spotify exports on later files can still run. Watch for the queue warning in the logs. The warning alone does not fail subsequent runs.
 
@@ -27,7 +28,7 @@ The file name shows each workflow's outcome:
 - `❌`: failed before attempting the destination write. Fix the reported cause,
   then remove just that emoji to try again.
 - `⚠️`: a destination write may have landed. Inspect the destination before
-  taking action. For `DH`, check the affected history rows; for `SP`, check
+  taking action. For `DH`, check the affected history rows. For `SP` or `TP`, check
   whether a playlist was created and which tracks it contains. If complete,
   mark the workflow `✅` manually. If the output is absent or you have cleaned up
   any partial output and want to rerun, move the original out of the watched
@@ -39,9 +40,11 @@ original Drive file. Use the same Google credential configuration on each run,
 run only one writer, and do not copy or re-upload older files just to reset their
 status. The guard cannot identify already-ambiguous writes from before this
 change: review those affected files at their destinations before retrying.
-Spotify may skip unmatched tracks and reports the count in its logs.
+Playlist exports skip unmatched tracks and report the count in their logs. All outputs skip tracks with a blank or missing artist.
 
 `SP ⛔️` means Spotify rejected the refresh token. The first detection fails the run so Render can send its usual failure email. As long as a blocked tag exists, each run checks authorization once before processing exports and stays quiet if Spotify still rejects the token. Update the Spotify refresh token in Render and leave the blocked tags in place. The next scheduled run with working authorization retries them automatically. History imports can continue during the outage.
+
+`TP ⛔️` applies the same recovery process to TIDAL. Update `TIDAL_REFRESH_TOKEN` in Render and leave the blocked tags in place. History and Spotify can continue while TIDAL authorization is blocked.
 
 ## Set up your accounts
 
@@ -92,7 +95,9 @@ Set the following in your shell or deployment environment. Use the ID segments f
 | `GOOGLE_APPLICATION_CREDENTIALS` | Absolute path to the service-account JSON key. |
 | `DJ_SET_DRIVE_FOLDER_ID` | The part after `/folders/` in the Drive folder URL. |
 | `DJ_SET_SPREADSHEET_ID` | The part between `/d/` and `/edit` in the spreadsheet URL. |
-| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` | Set all three for Spotify. Omit all three for a Sheets-only setup. |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` | Set all three to enable Spotify exports. |
+| `TIDAL_CLIENT_ID`, `TIDAL_REFRESH_TOKEN`, `TIDAL_COUNTRY_CODE` | Set all three to enable TIDAL exports. Use a user grant for this job with `search.read` and `playlists.write` and a two-letter country code such as `US`. [TIDAL authorization guide](https://developer.tidal.com/documentation/api-sdk/api-sdk-authorization) |
+| `TIDAL_SEARCH_SPREADSHEET_ID` | Optional shared TIDAL track override workbook. Uses the same format as Westie Radio. |
 
 Run `python -m dj_set_processor` with the test settings first. This is a write operation. Use a disposable tagged file and confirm the output, the Drive marker, and that a second run skips it. For a minimal Sheets test, upload a file named `2026.10.10 Example [DH].m3u` with the following contents. The media path is a placeholder.
 

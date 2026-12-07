@@ -9,18 +9,19 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from google_outputs import HistoryOutputError, error_kind
-from spotify_output import SpotifyReauthorizationRequired
+from playlist_output import ReauthorizationRequired
 from shared.virtualdj import parse_m3u
 
 LOGGER = logging.getLogger(__name__)
 TAG_GROUP = re.compile(r" (?P<group>\([^()]*\)|\[[^\[\]]*\])\.m3u$")
 SET_NAME = re.compile(r"(?P<date>[0-9]{4}\.[0-9]{2}\.[0-9]{2}) (?:(?P<part>[0-9]{2}) )?(?P<event>.+)")
-WORKFLOWS = ("DH", "SP")
+WORKFLOWS = ("DH", "SP", "TP")
 VALID_TOKENS = {code + marker for code in WORKFLOWS for marker in ("", " ✅", " ❌", " ⚠️")}
 STATUS_KEYS = {code: f"westie_djsp_{code}" for code in WORKFLOWS}
-SPOTIFY_BLOCKED = "SP ⛔️"
+PLAYLIST_PROVIDERS = {"SP": "Spotify", "TP": "TIDAL"}
+AUTH_BLOCKED = {f"{code} ⛔️": code for code in PLAYLIST_PROVIDERS}
 HISTORY_STOP_TAGS = {"DH ❌", "DH ⚠️"}
-VALID_TOKENS.add(SPOTIFY_BLOCKED)
+VALID_TOKENS.update(AUTH_BLOCKED)
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class SetFile:
         return self.statuses.get(STATUS_KEYS[token])
 
     @property
-    def spotify_name(self):
+    def playlist_name(self):
         return f"{self.played_on:%Y.%m.%d} {self.event}"
 
     def filename(self, tokens):
@@ -52,12 +53,11 @@ def parse_filename(file_id, filename, statuses=None):
         return None
     tokens = tuple(token.strip() for token in group["group"][1:-1].split(";"))
     tokens = tuple(
-        SPOTIFY_BLOCKED if token == "SP ⛔"
-        else token + "️" if token in {"DH ⚠", "SP ⚠"}
+        token + "️" if token + "️" in VALID_TOKENS
         else token
         for token in tokens
     )
-    if not any(token in WORKFLOWS or token in HISTORY_STOP_TAGS or token == SPOTIFY_BLOCKED
+    if not any(token in WORKFLOWS or token in HISTORY_STOP_TAGS or token in AUTH_BLOCKED
                for token in tokens):
         return None
     if any(token not in VALID_TOKENS for token in tokens):
@@ -74,12 +74,13 @@ def parse_filename(file_id, filename, statuses=None):
     return SetFile(file_id, stem, group["group"][0], tokens, played_on, part, fields["event"].strip(), statuses or {})
 
 
-def run_workflows(files, download, rename, outputs, *, save_status, check_spotify_auth=None):
+def run_workflows(files, download, rename, outputs, *, save_status, auth_checks=None):
     """Run configured output callbacks and return a process exit code.
 
     Files carry the Drive ID, filename, and app properties. Outputs must
     call before_write before mutating the destination.
     """
+    auth_checks = auth_checks or {}
     playlists = []
     failed = False
     for item in files:
@@ -92,25 +93,28 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
         if playlist is not None and (
             any(token in outputs for token in playlist.tokens)
             or ("DH" in outputs and HISTORY_STOP_TAGS.intersection(playlist.tokens))
-            or (check_spotify_auth is not None and SPOTIFY_BLOCKED in playlist.tokens)
+            or any(AUTH_BLOCKED.get(token) in auth_checks for token in playlist.tokens)
         ):
             playlists.append(playlist)
 
-    spotify_blocked = False
-    spotify_probe_failed = False
-    spotify_recovered = False
-    if check_spotify_auth is not None and any(SPOTIFY_BLOCKED in p.tokens for p in playlists):
+    blocked = set()
+    probe_failed = set()
+    recovered = set()
+    for code, check_auth in auth_checks.items():
+        if not any(f"{code} ⛔️" in playlist.tokens for playlist in playlists):
+            continue
+        provider = PLAYLIST_PROVIDERS[code]
         try:
-            check_spotify_auth()
-        except SpotifyReauthorizationRequired:
-            spotify_blocked = True
-            LOGGER.info("Spotify authorization is still blocked")
-        except Exception:
-            spotify_probe_failed = True
+            check_auth()
+        except ReauthorizationRequired:
+            blocked.add(code)
+            LOGGER.info("%s authorization is still blocked", provider)
+        except Exception as error:
+            probe_failed.add(code)
             failed = True
-            LOGGER.error("Spotify authorization check failed")
+            LOGGER.error("%s authorization check failed (%s)", provider, error_kind(error))
         else:
-            spotify_recovered = True
+            recovered.add(code)
 
     history_parts = {}
     if "DH" in outputs:
@@ -137,10 +141,12 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
         tracks_with_artist = []
         if (
             (history_pending and playlist.status("DH") is None)
-            or ("SP" in outputs and playlist.status("SP") is None
-                and not spotify_blocked and not spotify_probe_failed
-                and ("SP" in playlist.tokens
-                     or (spotify_recovered and SPOTIFY_BLOCKED in playlist.tokens)))
+            or any(
+                code in outputs and playlist.status(code) is None
+                and code not in blocked and code not in probe_failed
+                and (code in playlist.tokens or (code in recovered and f"{code} ⛔️" in playlist.tokens))
+                for code in PLAYLIST_PROVIDERS
+            )
         ):
             stage = "download"
             try:
@@ -166,8 +172,9 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
 
         tokens = list(playlist.tokens)
         for index, original in enumerate(playlist.tokens):
-            token = "SP" if original == SPOTIFY_BLOCKED and spotify_recovered else original
-            if token not in outputs or (token == "SP" and spotify_probe_failed):
+            code = AUTH_BLOCKED.get(original)
+            token = code if code in recovered else original
+            if token not in outputs or token in probe_failed:
                 continue
             if token == "DH" and not history_pending:
                 continue
@@ -198,16 +205,17 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
             elif tracks is not None and not tracks_with_artist:
                 LOGGER.info("%s has no tracks with an artist for %r", token, playlist.stem)
                 success = True
-            elif tracks is not None and not (token == "SP" and spotify_blocked):
+            elif tracks is not None and token not in blocked:
                 try:
-                    # Spotify already skips artistless tracks and uses the original set start time.
+                    # Playlist outputs use the original set start time and skip artistless tracks.
                     output_tracks = tracks_with_artist if token == "DH" else tracks
                     outputs[token](playlist, output_tracks, before_write=before_write)
-                except SpotifyReauthorizationRequired:
+                except ReauthorizationRequired:
                     LOGGER.error(
-                        "Spotify rejected the refresh token. Reauthorize Spotify to resume exports."
+                        "%s rejected the refresh token. Reauthorize %s to resume exports.",
+                        PLAYLIST_PROVIDERS[token], PLAYLIST_PROVIDERS[token],
                     )
-                    spotify_blocked = True
+                    blocked.add(token)
                     failed = True
                 except Exception as error:
                     detail = str(error) if isinstance(error, HistoryOutputError) else error_kind(error)
@@ -235,10 +243,10 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
             if review:
                 failed = True
                 tokens[index] = f"{token} ⚠️"
-            elif token == "SP" and spotify_blocked and not success:
-                if original == SPOTIFY_BLOCKED:
+            elif token in blocked and not success:
+                if original in AUTH_BLOCKED:
                     continue
-                tokens[index] = SPOTIFY_BLOCKED
+                tokens[index] = f"{token} ⛔️"
             else:
                 failed |= not success
                 tokens[index] = f"{token} {'✅' if success else '❌'}"

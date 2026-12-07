@@ -1,4 +1,4 @@
-"""TIDAL catalog search and playlist operations for Westie Radio."""
+"""TIDAL catalog search and playlist operations."""
 
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -64,6 +64,14 @@ class Tidal:
 
     def api(self, method, path, **options):
         return self.request(method, API_ROOT + path, **options)
+
+    def create_playlist(self, name):
+        response = self.api("POST", "/playlists", operation="playlist creation", json={
+            "data": {"type": "playlists", "attributes": {
+                "name": name, "description": "", "accessType": "UNLISTED",
+            }},
+        })
+        return response.json()["data"]["id"]
 
     def search(self, artist, title, remix, *, duration_ms=None):
         requests = 0

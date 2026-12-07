@@ -34,6 +34,10 @@ class FakeAPIs:
         self.playlist_items = []
         self.list_pages = []
         self.bumper_rows = [["Song", "Artist"], ["First Song", "Test Artist"]]
+        self.tidal_refresh_error = False
+        self.tidal_append_error = False
+        self.tidal_playlists = []
+        self.tidal_items = []
 
     def send(self, request, **options):
         uri = urlsplit(request.url)
@@ -84,6 +88,8 @@ class FakeAPIs:
             return self.sheets(method, path, query, request.body)
         if uri.hostname in ("accounts.spotify.com", "api.spotify.com"):
             return self.spotify(method, path, request)
+        if uri.hostname in ("auth.tidal.com", "openapi.tidal.com"):
+            return self.tidal(method, path, query, request)
         raise AssertionError(f"Unexpected request {method} {path}")
 
     def sheets(self, method, path, query, body):
@@ -133,6 +139,35 @@ class FakeAPIs:
             return self.response({"snapshot_id": "test-snapshot"}, status=201)
         raise AssertionError(f"Unexpected Spotify request {method} {path}")
 
+    def tidal(self, method, path, query, request):
+        if method == "POST" and path == "/v1/oauth2/token":
+            if self.tidal_refresh_error:
+                return self.response({"error": "invalid_grant"}, status=400)
+            return self.response({"access_token": "test-tidal-access"})
+        assert request.headers["Authorization"] == "Bearer test-tidal-access"
+        if method == "GET" and path == "/v2/searchResults":
+            assert query["countryCode"] == ["US"]
+            artist = {"type": "artists", "id": "8"}
+            track = {"type": "tracks", "id": "42"}
+            return self.response({
+                "data": [{"relationships": {"tracks": {"data": [track]}}}],
+                "included": [
+                    {**artist, "attributes": {"name": "Test Artist"}},
+                    {**track, "attributes": {"title": "First Song", "availability": ["STREAM"]},
+                     "relationships": {"artists": {"data": [artist]}}},
+                ],
+            })
+        if method == "POST" and path == "/v2/playlists":
+            self.tidal_playlists.append(json.loads(request.body))
+            return self.response({"data": {"id": "test-tidal-playlist"}}, status=201)
+        if method == "POST" and path == "/v2/playlists/test-tidal-playlist/relationships/items":
+            if self.tidal_append_error:
+                return self.response({}, status=503)
+            self.actions.append((self.current_file, "TP"))
+            self.tidal_items.append(json.loads(request.body)["data"])
+            return self.response({})
+        raise AssertionError(f"Unexpected TIDAL request {method} {path}")
+
     @staticmethod
     def response(payload=None, *, text=None, status=200):
         response = Response()
@@ -143,7 +178,7 @@ class FakeAPIs:
 
 
 class CronIntegrationTests(unittest.TestCase):
-    def run_cron(self, api):
+    def run_cron(self, api, *, tidal=False):
         settings = {
             "GOOGLE_APPLICATION_CREDENTIALS": "/unused/test-key.json",
             "DJ_SET_DRIVE_FOLDER_ID": "test-folder",
@@ -152,6 +187,9 @@ class CronIntegrationTests(unittest.TestCase):
             "SPOTIFY_CLIENT_SECRET": "test-secret",
             "SPOTIFY_REFRESH_TOKEN": "test-refresh",
         }
+        if tidal:
+            settings.update(TIDAL_CLIENT_ID="tidal-client", TIDAL_REFRESH_TOKEN="tidal-refresh",
+                            TIDAL_COUNTRY_CODE="US")
         with (
             patch.dict(os.environ, settings, clear=True),
             patch("dj_set_processor.Credentials.from_service_account_file",
@@ -159,6 +197,45 @@ class CronIntegrationTests(unittest.TestCase):
             patch("requests.Session.send", side_effect=api.send),
         ):
             return main()
+
+    def test_tidal_playlist_runs_in_tag_order_and_preserves_repeats(self):
+        api = FakeAPIs({"mixed": "2026.10.10 01 Example [TP; DH; SP].m3u"})
+        api.source_contents["mixed"] = (
+            "#EXTVDJ:<title>Custom Song</title><time>8:00 PM</time>\ncustom.mp3\n"
+            + ("#EXTVDJ:<title>First Song</title><artist>Test Artist</artist>"
+               "<songlength>123</songlength>\ntrack.mp3\n") * 101
+        )
+        self.assertEqual(self.run_cron(api, tidal=True), 0)
+        self.assertEqual(api.tidal_playlists, [{"data": {"type": "playlists", "attributes": {
+            "name": "2026.10.10 Example (8:00 PM)", "accessType": "UNLISTED", "description": "",
+        }}}])
+        self.assertEqual(api.tidal_items, [[{"type": "tracks", "id": "42"}] * size for size in (100, 1)])
+        self.assertEqual(api.actions, [
+            ("mixed", "TP"), ("mixed", "TP"), ("mixed", "DH"), ("mixed", "SP"), ("mixed", "SP"),
+        ])
+        self.assertEqual(api.files["mixed"], "2026.10.10 01 Example [TP ✅; DH ✅; SP ✅].m3u")
+        self.assertEqual(self.run_cron(api, tidal=True), 0)
+        self.assertEqual(len(api.tidal_playlists), 1)
+
+    def test_tidal_auth_blocks_only_tidal_and_recovers(self):
+        api = FakeAPIs({"mixed": "2026.10.10 Example [TP; DH; SP].m3u"})
+        api.tidal_refresh_error = True
+        self.assertEqual(self.run_cron(api, tidal=True), 1)
+        self.assertEqual(api.files["mixed"], "2026.10.10 Example [TP ⛔️; DH ✅; SP ✅].m3u")
+        self.assertEqual(self.run_cron(api, tidal=True), 0)
+        self.assertEqual(api.actions, [("mixed", "DH"), ("mixed", "SP")])
+        api.tidal_refresh_error = False
+        self.assertEqual(self.run_cron(api, tidal=True), 0)
+        self.assertEqual(api.files["mixed"], "2026.10.10 Example [TP ✅; DH ✅; SP ✅].m3u")
+        self.assertEqual(api.actions, [("mixed", "DH"), ("mixed", "SP"), ("mixed", "TP")])
+
+    def test_failed_tidal_append_requires_review_and_does_not_recreate_playlist(self):
+        api = FakeAPIs({"mixed": "2026.10.10 Example [TP; DH].m3u"})
+        api.tidal_append_error = True
+        self.assertEqual(self.run_cron(api, tidal=True), 1)
+        self.assertEqual(api.files["mixed"], "2026.10.10 Example [TP ⚠️; DH ✅].m3u")
+        self.assertEqual(self.run_cron(api, tidal=True), 0)
+        self.assertEqual(len(api.tidal_playlists), 1)
 
     def test_spotify_reauthorization_blocks_once_then_recovers(self):
         api = FakeAPIs({

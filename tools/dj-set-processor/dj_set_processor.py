@@ -11,7 +11,9 @@ from google.oauth2.service_account import Credentials
 
 from google_outputs import DriveFolder, HistorySheet
 from shared.spotify import TrackOverrides
-from spotify_output import SETTINGS, SpotifyPlaylist
+from shared.tidal import TidalTrackOverrides
+from spotify_output import SETTINGS as SPOTIFY_SETTINGS, SpotifyPlaylist
+from tidal_output import SETTINGS as TIDAL_SETTINGS, TidalPlaylist
 from workflow import run_workflows
 
 
@@ -28,13 +30,18 @@ def main():
             drive = DriveFolder(session, os.environ["DJ_SET_DRIVE_FOLDER_ID"])
             history = HistorySheet(session, os.environ["DJ_SET_SPREADSHEET_ID"])
             outputs = {"DH": history}
-            if any(os.environ.get(name) for name in SETTINGS):
+            auth_checks = {}
+            if any(os.environ.get(name) for name in SPOTIFY_SETTINGS):
                 overrides = TrackOverrides.from_env(session)
                 outputs["SP"] = SpotifyPlaylist(stack.enter_context(Session()), overrides)
-            spotify = outputs.get("SP")
+                auth_checks["SP"] = outputs["SP"].access_token
+            if any(os.environ.get(name) for name in TIDAL_SETTINGS):
+                overrides = TidalTrackOverrides.from_env(session)
+                outputs["TP"] = TidalPlaylist(stack.enter_context(Session()), overrides)
+                auth_checks["TP"] = outputs["TP"].access_token
             return run_workflows(
                 list(drive.files()), drive.download, drive.rename, outputs,
-                check_spotify_auth=spotify.access_token if spotify is not None else None,
+                auth_checks=auth_checks,
                 save_status=drive.save_status,
             )
     except Exception as error:
