@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 
+from google_outputs import HistoryOutputError, error_kind
 from spotify_output import SpotifyReauthorizationRequired
 from shared.virtualdj import parse_m3u
 
@@ -18,6 +19,7 @@ WORKFLOWS = ("DH", "SP")
 VALID_TOKENS = {code + marker for code in WORKFLOWS for marker in ("", " ✅", " ❌", " ⚠️")}
 STATUS_KEYS = {code: f"westie_djsp_{code}" for code in WORKFLOWS}
 SPOTIFY_BLOCKED = "SP ⛔️"
+HISTORY_STOP_TAGS = {"DH ❌", "DH ⚠️"}
 VALID_TOKENS.add(SPOTIFY_BLOCKED)
 
 
@@ -55,7 +57,8 @@ def parse_filename(file_id, filename, statuses=None):
         else token
         for token in tokens
     )
-    if not any(token in WORKFLOWS or token == SPOTIFY_BLOCKED for token in tokens):
+    if not any(token in WORKFLOWS or token in HISTORY_STOP_TAGS or token == SPOTIFY_BLOCKED
+               for token in tokens):
         return None
     if any(token not in VALID_TOKENS for token in tokens):
         raise ValueError("Invalid workflow token")
@@ -82,12 +85,13 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
     for item in files:
         try:
             playlist = parse_filename(*item)
-        except ValueError:
-            LOGGER.error("Filename validation failed")
+        except ValueError as error:
+            LOGGER.error("Filename validation failed (%s)", error_kind(error))
             failed = True
             continue
         if playlist is not None and (
             any(token in outputs for token in playlist.tokens)
+            or ("DH" in outputs and HISTORY_STOP_TAGS.intersection(playlist.tokens))
             or (check_spotify_auth is not None and SPOTIFY_BLOCKED in playlist.tokens)
         ):
             playlists.append(playlist)
@@ -122,10 +126,16 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
     playlists.sort(key=lambda item: (
         item.played_on, item.event, -1 if item.part is None else item.part, item.file_id
     ))
+    history_blocked = False
     for playlist in playlists:
+        if not history_blocked and "DH" in outputs and HISTORY_STOP_TAGS.intersection(playlist.tokens):
+            LOGGER.warning("DH queue paused at %r (%s)", playlist.stem,
+                           next(token for token in playlist.tokens if token in HISTORY_STOP_TAGS))
+            history_blocked = True
+        history_pending = not history_blocked and "DH" in outputs and "DH" in playlist.tokens
         tracks = None
         if (
-            ("DH" in playlist.tokens and "DH" in outputs and playlist.status("DH") is None)
+            (history_pending and playlist.status("DH") is None)
             or ("SP" in outputs and playlist.status("SP") is None
                 and not spotify_blocked and not spotify_probe_failed
                 and ("SP" in playlist.tokens
@@ -137,15 +147,18 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                 stage = "parse"
                 tracks = parse_m3u(contents)
                 if not tracks:
-                    raise ValueError("Playlist contains no tracks")
-            except Exception:
+                    tracks = None
+                    LOGGER.error("Playlist %r contains no tracks", playlist.stem)
+            except Exception as error:
                 tracks = None
-                LOGGER.error("Playlist %s failed", stage)
+                LOGGER.error("Playlist %s failed for %r (%s)", stage, playlist.stem, error_kind(error))
 
         tokens = list(playlist.tokens)
         for index, original in enumerate(playlist.tokens):
             token = "SP" if original == SPOTIFY_BLOCKED and spotify_recovered else original
             if token not in outputs or (token == "SP" and spotify_probe_failed):
+                continue
+            if token == "DH" and not history_pending:
                 continue
             success = False
             review = False
@@ -166,10 +179,11 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                 # The output was confirmed in an earlier run; repair the filename only.
                 success = True
             elif saved is not None:
-                LOGGER.error("%s has a pending destination write; verify the destination before retrying.", token)
+                LOGGER.error("%s has a pending destination write for %r; verify the destination before retrying.",
+                             token, playlist.stem)
                 review = True
             elif token == "DH" and (playlist.played_on, playlist.event) in ambiguous:
-                LOGGER.error("DH ordering validation failed")
+                LOGGER.error("DH ordering validation failed for %r: duplicate or missing part number", playlist.stem)
             elif tracks is not None and not (token == "SP" and spotify_blocked):
                 try:
                     outputs[token](playlist, tracks, before_write=before_write)
@@ -179,22 +193,26 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                     )
                     spotify_blocked = True
                     failed = True
-                except Exception:
+                except Exception as error:
+                    detail = str(error) if isinstance(error, HistoryOutputError) else error_kind(error)
                     if status_failed:
-                        LOGGER.error("%s could not record pending status; no destination write sent.", token)
+                        LOGGER.error("%s could not record pending status for %r (%s); no destination write sent.",
+                                     token, playlist.stem, detail)
                         failed = True
                         continue
                     review = started
                     if review:
-                        LOGGER.error("%s write outcome uncertain; verify the destination before retrying.", token)
+                        LOGGER.error("%s write outcome uncertain for %r (%s); verify the destination before retrying.",
+                                     token, playlist.stem, detail)
                     else:
-                        LOGGER.error("%s output failed", token)
+                        LOGGER.error("%s output failed for %r (%s)", token, playlist.stem, detail)
                 else:
                     if started:
                         try:
                             save_status(playlist.file_id, STATUS_KEYS[token], "done")
-                        except Exception:
-                            LOGGER.error("%s completed, but its durable status could not be confirmed.", token)
+                        except Exception as error:
+                            LOGGER.error("%s completed for %r, but its durable status could not be confirmed (%s).",
+                                         token, playlist.stem, error_kind(error))
                             failed = True
                             break
                     success = True
@@ -210,12 +228,22 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                 tokens[index] = f"{token} {'✅' if success else '❌'}"
             try:
                 rename(playlist.file_id, playlist.filename(tokens))
-            except Exception:
+            except Exception as error:
                 LOGGER.error(
-                    "%s status rename failed (output confirmed: %s). "
-                    "The workflow may still be pending.", token, success,
+                    "%s status rename failed for %r (%s, output confirmed: %s). "
+                    "The workflow may still be pending.", token, playlist.stem, error_kind(error), success,
                 )
                 failed = True
                 break
+            if token == "DH" and success:
+                history_pending = False
+                if saved == "done":
+                    LOGGER.info("DH confirmed an earlier import by updating the filename for %r", playlist.stem)
+                else:
+                    LOGGER.info("DH imported %d plays for %r", len(tracks), playlist.stem)
+
+        if history_pending:
+            LOGGER.warning("DH queue paused at %r; later DH imports are deferred", playlist.stem)
+            history_blocked = True
 
     return int(failed)
