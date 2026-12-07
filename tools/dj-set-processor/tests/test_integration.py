@@ -35,7 +35,9 @@ class FakeAPIs:
         self.list_pages = []
         self.bumper_rows = [["Song", "Artist"], ["First Song", "Test Artist"]]
         self.tidal_refresh_error = False
+        self.tidal_search_rate_limits = 0
         self.tidal_append_error = False
+        self.tidal_append_requests = 0
         self.tidal_playlists = []
         self.tidal_items = []
 
@@ -147,6 +149,11 @@ class FakeAPIs:
         assert request.headers["Authorization"] == "Bearer test-tidal-access"
         if method == "GET" and path == "/v2/searchResults":
             assert query["countryCode"] == ["US"]
+            if self.tidal_search_rate_limits:
+                self.tidal_search_rate_limits -= 1
+                response = self.response({}, status=429)
+                response.headers["Retry-After"] = "3"
+                return response
             artist = {"type": "artists", "id": "8"}
             track = {"type": "tracks", "id": "42"}
             return self.response({
@@ -161,6 +168,7 @@ class FakeAPIs:
             self.tidal_playlists.append(json.loads(request.body))
             return self.response({"data": {"id": "test-tidal-playlist"}}, status=201)
         if method == "POST" and path == "/v2/playlists/test-tidal-playlist/relationships/items":
+            self.tidal_append_requests += 1
             if self.tidal_append_error:
                 return self.response({}, status=503)
             self.actions.append((self.current_file, "TP"))
@@ -217,6 +225,15 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(self.run_cron(api, tidal=True), 0)
         self.assertEqual(len(api.tidal_playlists), 1)
 
+    @patch("shared.http_retry.sleep")
+    def test_tidal_export_recovers_after_catalog_rate_limit(self, sleep):
+        api = FakeAPIs({"set": "2026.10.10 Example [TP].m3u"})
+        api.tidal_search_rate_limits = 1
+        self.assertEqual(self.run_cron(api, tidal=True), 0)
+        sleep.assert_called_once_with(3)
+        self.assertEqual(api.files["set"], "2026.10.10 Example [TP ✅].m3u")
+        self.assertEqual(len(api.tidal_playlists), 1)
+
     def test_tidal_auth_blocks_only_tidal_and_recovers(self):
         api = FakeAPIs({"mixed": "2026.10.10 Example [TP; DH; SP].m3u"})
         api.tidal_refresh_error = True
@@ -237,6 +254,7 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(self.run_cron(api, tidal=True), 0)
         self.assertEqual(len(api.tidal_playlists), 1)
         self.assertEqual(len(api.playlists), 1)
+        self.assertEqual(api.tidal_append_requests, 1)
 
     def test_spotify_reauthorization_blocks_once_then_recovers(self):
         api = FakeAPIs({
