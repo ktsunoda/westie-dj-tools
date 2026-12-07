@@ -134,6 +134,7 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
             history_blocked = True
         history_pending = not history_blocked and "DH" in outputs and "DH" in playlist.tokens
         tracks = None
+        tracks_with_artist = []
         if (
             (history_pending and playlist.status("DH") is None)
             or ("SP" in outputs and playlist.status("SP") is None
@@ -149,6 +150,16 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                 if not tracks:
                     tracks = None
                     LOGGER.error("Playlist %r contains no tracks", playlist.stem)
+                else:
+                    skipped_positions = []
+                    for track in tracks:
+                        if track.get("artist", "").strip():
+                            tracks_with_artist.append(track)
+                        else:
+                            skipped_positions.append(str(track["position"]))
+                    if skipped_positions:
+                        LOGGER.info("Skipping tracks without an artist for %r (positions %s)",
+                                    playlist.stem, ", ".join(skipped_positions))
             except Exception as error:
                 tracks = None
                 LOGGER.error("Playlist %s failed for %r (%s)", stage, playlist.stem, error_kind(error))
@@ -184,9 +195,14 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                 review = True
             elif token == "DH" and (playlist.played_on, playlist.event) in ambiguous:
                 LOGGER.error("DH ordering validation failed for %r: duplicate or missing part number", playlist.stem)
+            elif tracks is not None and not tracks_with_artist:
+                LOGGER.info("%s has no tracks with an artist for %r", token, playlist.stem)
+                success = True
             elif tracks is not None and not (token == "SP" and spotify_blocked):
                 try:
-                    outputs[token](playlist, tracks, before_write=before_write)
+                    # Spotify already skips artistless tracks and uses the original set start time.
+                    output_tracks = tracks_with_artist if token == "DH" else tracks
+                    outputs[token](playlist, output_tracks, before_write=before_write)
                 except SpotifyReauthorizationRequired:
                     LOGGER.error(
                         "Spotify rejected the refresh token. Reauthorize Spotify to resume exports."
@@ -239,8 +255,8 @@ def run_workflows(files, download, rename, outputs, *, save_status, check_spotif
                 history_pending = False
                 if saved == "done":
                     LOGGER.info("DH confirmed an earlier import by updating the filename for %r", playlist.stem)
-                else:
-                    LOGGER.info("DH imported %d plays for %r", len(tracks), playlist.stem)
+                elif tracks_with_artist:
+                    LOGGER.info("DH imported %d plays for %r", len(tracks_with_artist), playlist.stem)
 
         if history_pending:
             LOGGER.warning("DH queue paused at %r; later DH imports are deferred", playlist.stem)
