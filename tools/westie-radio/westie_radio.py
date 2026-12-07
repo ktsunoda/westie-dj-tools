@@ -21,7 +21,7 @@ from shared.spotify.client import (
     request_spotify,
 )
 from shared.virtualdj import parse_m3u
-from shared.tidal import Tidal, TidalTrackOverrides
+from shared.tidal import MAX_PLAYLIST_APPEND_ITEMS, Tidal, TidalTrackOverrides
 
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)
@@ -247,6 +247,7 @@ def sync(drive, destination, *, overrides=None, tidal=False):
 
     counts = Counter(added=0, removed=0, unmatched=0, missing_metadata=0, search_failed=0)
     batch = []
+    batch_size = MAX_PLAYLIST_APPEND_ITEMS if tidal else 100
     handled = last
 
     def flush():
@@ -299,7 +300,7 @@ def sync(drive, destination, *, overrides=None, tidal=False):
             batch.append(uri)
         else:
             counts["unmatched"] += 1
-        if len(batch) == 100:
+        if len(batch) == batch_size:
             flush()
     flush()
     trim_playlist = trim_tidal if tidal else trim
