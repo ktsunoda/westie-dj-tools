@@ -2,8 +2,10 @@
 
 import logging
 import os
+from functools import partial
 
 from playlist_output import ReauthorizationRequired, playlist_title
+from shared.http_retry import request_with_read_retries
 from shared.tidal import Tidal
 
 LOGGER = logging.getLogger(__name__)
@@ -48,10 +50,11 @@ class TidalPlaylist:
         return self.token
 
     def request(self, method, url, *, operation="playlist request", **options):
-        response = self.session.request(method, url, headers={
+        send = partial(self.session.request, method, url, headers={
             "Authorization": f"Bearer {self.access_token()}",
             "Accept": JSON_API, "Content-Type": JSON_API,
         }, timeout=30, **options)
+        response = request_with_read_retries(send, method, label=f"TIDAL {operation}", logger=LOGGER)
         if not response.ok:
             LOGGER.error("TIDAL %s failed (HTTP %s)", operation, response.status_code)
         response.raise_for_status()

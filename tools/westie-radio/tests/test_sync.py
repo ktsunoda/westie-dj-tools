@@ -20,14 +20,14 @@ class RequestTests(TestCase):
                 with self.subTest(service=service, headers=headers):
                     session = Mock()
                     session.request.return_value = Mock(status_code=429, headers=headers)
-                    with patch("westie_radio.sleep"), self.assertRaisesRegex(
+                    with patch("shared.http_retry.sleep"), self.assertRaisesRegex(
                         HttpError, f"HTTP 429.*Retry-After={delay}"
                     ) as error:
                         request(session, service, "GET", "https://example.invalid")
                     self.assertEqual(error.exception.status, 429)
 
 
-    @patch("westie_radio.sleep")
+    @patch("shared.http_retry.sleep")
     def test_tidal_get_retries_after_server_delay(self, sleep):
         session = Mock()
         success = Mock(status_code=200)
@@ -36,7 +36,7 @@ class RequestTests(TestCase):
                               operation="playlist items read"), success)
         sleep.assert_called_once_with(4)
 
-    @patch("westie_radio.sleep")
+    @patch("shared.http_retry.sleep")
     def test_tidal_does_not_retry_writes_or_wait_past_budget(self, sleep):
         for method, delay in (("POST", "4"), ("GET", "31")):
             with self.subTest(method=method):
@@ -47,7 +47,7 @@ class RequestTests(TestCase):
                 self.assertEqual(session.request.call_count, 1)
         sleep.assert_not_called()
 
-    @patch("westie_radio.sleep")
+    @patch("shared.http_retry.sleep")
     def test_drive_http_errors_identify_the_operation(self, sleep):
         session = Mock()
         session.request.return_value = Mock(status_code=500, headers={})
@@ -63,7 +63,7 @@ class RequestTests(TestCase):
                     operation()
 
 
-    @patch("westie_radio.sleep")
+    @patch("shared.http_retry.sleep")
     def test_spotify_and_drive_reads_recover_in_the_same_run(self, sleep):
         for service, status, headers, delay in (
             ("Spotify", 429, {"Retry-After": "4"}, 4),

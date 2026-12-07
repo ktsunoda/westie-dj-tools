@@ -11,7 +11,8 @@ from functools import partial
 from time import sleep
 
 from shared.google_drive import download_text, iter_folder_files
-from shared.http_headers import retry_after_for_log, retry_after_seconds
+from shared.http_headers import retry_after_for_log
+from shared.http_retry import READ_RETRIES, RETRYABLE_READ_STATUSES, request_with_read_retries
 from shared.spotify import TrackOverrides, find_track
 from shared.spotify.client import (
     append_playlist_items,
@@ -25,8 +26,6 @@ from shared.tidal import Tidal, TidalTrackOverrides
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)
 LIMIT = 200
-RETRYABLE_READ_STATUSES = {429, 500, 502, 503, 504}
-READ_RETRIES = 2
 
 
 class SyncError(Exception):
@@ -45,26 +44,11 @@ class HttpError(SyncError):
 def request(session, service, method, url, *, timeout=30, operation=None, **kwargs):
     # Keep request URLs, response bodies and credentials out of errors and logs.
     label = f"{service} {operation}" if operation else service
-    wait_budget = 30
-    for attempt in range(READ_RETRIES + 1):
-        try:
-            response = session.request(method, url, timeout=timeout, **kwargs)
-        except Exception:
-            raise SyncError(f"{label} {method} request failed") from None
-        if method != "GET" or response.status_code not in RETRYABLE_READ_STATUSES:
-            break
-        delay = retry_after_seconds(response.headers)
-        delay = 2 ** (attempt + 1) if delay is None else max(1, delay)
-        if attempt == READ_RETRIES or delay > wait_budget:
-            break
-        LOG.warning(
-            "%s %s returned HTTP %s; retrying in %ss (retry %s/%s)",
-            label, method, response.status_code, delay, attempt + 1, READ_RETRIES,
-        )
-        sleep(delay)
-        wait_budget -= delay
-    if attempt and 200 <= response.status_code < 300:
-        LOG.info("%s %s recovered after %s retries", label, method, attempt)
+    send = partial(session.request, method, url, timeout=timeout, **kwargs)
+    try:
+        response = request_with_read_retries(send, method, label=label, logger=LOG)
+    except Exception:
+        raise SyncError(f"{label} {method} request failed") from None
     if service == "Spotify token" and is_invalid_grant(response):
         raise SyncError(
             "Spotify authorization expired or was revoked. "
