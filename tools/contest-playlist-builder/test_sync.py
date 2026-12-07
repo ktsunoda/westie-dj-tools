@@ -285,7 +285,7 @@ class SyncTests(unittest.TestCase):
         self.sheets.tabs.assert_not_called()
         self.sheets.write.assert_not_called()
 
-    def test_spotify_search_rejects_album_recording_for_clean_edit(self):
+    def test_spotify_search_falls_back_to_album_recording_for_clean_edit(self):
         session = Mock()
         spotify = Spotify(session)
         spotify.access_token = "test-token"
@@ -293,7 +293,7 @@ class SyncTests(unittest.TestCase):
             {"uri": "spotify:track:album", "name": "Song",
              "artists": [{"name": "Artist"}]},
         ]}}
-        self.assertIsNone(spotify.search("Artist", "Song (Clean Edit)"))
+        self.assertEqual(spotify.search("Artist", "Song (Clean Edit)"), "spotify:track:album")
 
     def test_explicit_notes_do_not_require_an_explicit_catalog_flag(self):
         session = Mock()
