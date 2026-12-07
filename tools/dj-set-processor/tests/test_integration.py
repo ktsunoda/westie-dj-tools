@@ -222,7 +222,7 @@ class CronIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(self.run_cron(api, tidal=True), 0)
         self.assertEqual(api.tidal_playlists, [{"data": {"type": "playlists", "attributes": {
-            "name": "2026.10.10 Example (8:00 PM)", "accessType": "UNLISTED", "description": "",
+            "name": "2026.10.10 Example (8:00 PM)", "accessType": "PUBLIC", "description": "",
         }}}])
         self.assertEqual(api.tidal_items, [[{"type": "tracks", "id": "42"}] * size for size in (50, 50, 1)])
         self.assertEqual(api.actions, [

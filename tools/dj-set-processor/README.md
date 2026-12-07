@@ -16,7 +16,7 @@ Use a UTF-8 VirtualDJ `.m3u` export with `#EXTVDJ` metadata. Put it directly in 
 | --- | --- |
 | `DH` | Append plays to the tab for the filename's year, preserving order and repeats. |
 | `SP` | Create a Spotify playlist named `YYYY.MM.DD Event (HH:MM)` from matched plays. The time comes from the first track. If that track has no recorded local time, the name ends with the event. |
-| `TP` | Create an unlisted TIDAL playlist using the same naming and start time as Spotify. |
+| `TP` | Create a public TIDAL playlist using the same naming and start time as Spotify. |
 | `AP` | Run Spotify then TIDAL. The filename records their results as separate `SP` and `TP` tags. |
 | `DH; SP; TP` | Run the selected outputs in the listed order. |
 
