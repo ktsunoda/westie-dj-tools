@@ -3,6 +3,8 @@ from unittest.mock import Mock, call
 
 from workflow import parse_filename, run_workflows
 
+TRACK = "#EXTVDJ:<artist>Example Artist</artist>\ntrack.mp3\n"
+
 
 class WorkflowTests(unittest.TestCase):
     def test_playlist_name_omits_sequence_and_tags(self):
@@ -15,7 +17,7 @@ class WorkflowTests(unittest.TestCase):
         spotify = Mock()
         result = run_workflows(
             [("id", "2026.10.10 Event [DH; SP].m3u")],
-            Mock(return_value="track.mp3\ntrack.mp3"), rename,
+            Mock(return_value=TRACK * 2), rename,
             {"DH": history, "SP": spotify}, save_status=Mock(),
         )
         self.assertEqual(result, 1)
@@ -29,7 +31,7 @@ class WorkflowTests(unittest.TestCase):
         spotify = Mock()
         result = run_workflows(
             [("id", "2026.10.10 Event (DH; SP).m3u")],
-            Mock(return_value="track.mp3"), Mock(side_effect=OSError),
+            Mock(return_value=TRACK), Mock(side_effect=OSError),
             {"DH": Mock(), "SP": spotify}, save_status=Mock(),
         )
         self.assertEqual(result, 1)
@@ -38,7 +40,7 @@ class WorkflowTests(unittest.TestCase):
     def test_only_pending_tokens_run_in_part_order(self):
         history = Mock()
         spotify = Mock()
-        download = Mock(return_value="track.mp3")
+        download = Mock(return_value=TRACK)
         result = run_workflows(
             [
                 ("two", "2026.10.10 02 Event (SP ❌; DH).m3u"),

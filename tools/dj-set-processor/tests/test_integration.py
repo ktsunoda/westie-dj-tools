@@ -30,6 +30,7 @@ class FakeAPIs:
         self.spotify_refreshes = 0
         self.fail_rename_for = None
         self.downloads = []
+        self.source_contents = {}
         self.playlist_items = []
         self.list_pages = []
         self.bumper_rows = [["Song", "Artist"], ["First Song", "Test Artist"]]
@@ -62,7 +63,7 @@ class FakeAPIs:
                     f"#EXTM3U\n#EXTVDJ:<artist>Test Artist</artist><title>{title}</title>"
                     "<songlength>123</songlength>\ntrack.mp3\n"
                 )
-                return self.response(text=contents)
+                return self.response(text=self.source_contents.get(file_id, contents))
             if method == "PATCH":
                 body = json.loads(request.body)
                 if "appProperties" in body:
@@ -314,6 +315,32 @@ class CronIntegrationTests(unittest.TestCase):
         ])
         self.assertEqual(self.run_cron(api), 0)
         self.assertEqual((len(api.playlists), len(api.sheet_writes)), (1, 0))
+
+    def test_artistless_tracks_are_skipped_by_both_outputs(self):
+        api = FakeAPIs({"mixed": "2026.10.10 Example [DH; SP].m3u"})
+        track = (
+            "#EXTVDJ:<title>First Song</title><artist>Test Artist</artist>"
+            "<songlength>123</songlength>\ntrack.mp3\n"
+        )
+        custom = "#EXTVDJ:<title>Custom Song</title><time>8:00 PM</time>\ncustom.mp3\n"
+        api.source_contents["mixed"] = custom + track + track
+        with self.assertLogs("workflow", level="INFO") as logs:
+            self.assertEqual(self.run_cron(api), 0)
+        self.assertTrue(any("positions 1" in line for line in logs.output))
+        self.assertEqual(api.files["mixed"], "2026.10.10 Example [DH ✅; SP ✅].m3u")
+        [write] = [request["updateCells"] for request in api.sheet_writes[0] if "updateCells" in request]
+        self.assertEqual(len(write["rows"]), 2)
+        self.assertEqual(api.playlist_items, [["spotify:track:test", "spotify:track:test"]])
+        self.assertTrue(api.playlists[0]["name"].endswith("(8:00 PM)"))
+
+    def test_artistless_set_completes_without_destination_writes(self):
+        api = FakeAPIs({"custom": "2026.10.10 Example [DH; SP].m3u",
+                        "next": "2026.10.11 Example [DH].m3u"})
+        api.source_contents["custom"] = "#EXTVDJ:<title>Custom Song</title>\ncustom.mp3\n"
+        self.assertEqual(self.run_cron(api), 0)
+        self.assertEqual(api.files["custom"], "2026.10.10 Example [DH ✅; SP ✅].m3u")
+        self.assertEqual(api.actions, [("next", "DH")])
+        self.assertEqual(api.playlists, [])
 
     def test_history_rename_failure_pauses_queue_until_status_is_repaired(self):
         api = FakeAPIs({
