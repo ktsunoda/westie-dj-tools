@@ -25,6 +25,8 @@ from tidal import Tidal, TidalTrackOverrides
 LOG = logging.getLogger(__name__)
 HISTORY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.m3u", re.IGNORECASE)
 LIMIT = 200
+RETRYABLE_READ_STATUSES = {429, 500, 502, 503, 504}
+READ_RETRIES = 2
 
 
 class SyncError(Exception):
@@ -44,20 +46,25 @@ def request(session, service, method, url, *, timeout=30, operation=None, **kwar
     # Keep request URLs, response bodies and credentials out of errors and logs.
     label = f"{service} {operation}" if operation else service
     wait_budget = 30
-    for attempt in range(3):
+    for attempt in range(READ_RETRIES + 1):
         try:
             response = session.request(method, url, timeout=timeout, **kwargs)
         except Exception:
             raise SyncError(f"{label} {method} request failed") from None
-        if service != "TIDAL" or method != "GET" or response.status_code != 429:
+        if method != "GET" or response.status_code not in RETRYABLE_READ_STATUSES:
             break
         delay = retry_after_seconds(response.headers)
         delay = 2 ** (attempt + 1) if delay is None else max(1, delay)
-        if attempt == 2 or delay > wait_budget:
+        if attempt == READ_RETRIES or delay > wait_budget:
             break
-        LOG.warning("%s rate-limited; retrying in %ss (retry %s/2)", label, delay, attempt + 1)
+        LOG.warning(
+            "%s %s returned HTTP %s; retrying in %ss (retry %s/%s)",
+            label, method, response.status_code, delay, attempt + 1, READ_RETRIES,
+        )
         sleep(delay)
         wait_budget -= delay
+    if attempt and 200 <= response.status_code < 300:
+        LOG.info("%s %s recovered after %s retries", label, method, attempt)
     if service == "Spotify token" and is_invalid_grant(response):
         raise SyncError(
             "Spotify authorization expired or was revoked. "
@@ -65,7 +72,7 @@ def request(session, service, method, url, *, timeout=30, operation=None, **kwar
         )
     if not 200 <= response.status_code < 300:
         retry_after = None
-        if response.status_code == 429 and service in {"Spotify", "Spotify token", "TIDAL", "TIDAL token"}:
+        if response.status_code == 429:
             retry_after = retry_after_for_log(response.headers)
         raise HttpError(label, method, response.status_code, retry_after=retry_after)
     return response
@@ -126,18 +133,29 @@ class Spotify:
         return self.api("GET", self.path, params={"fields": "snapshot_id"})["snapshot_id"]
 
     def items(self):
-        snapshot = self.snapshot()
-        uris = []
-        while True:
-            page = self.api("GET", self.path + "/items", params={"limit": 50, "offset": len(uris)})
-            uris.extend((row.get("item") or {}).get("uri") for row in page["items"])
-            if not page["next"]:
-                break
-            if not page["items"]:
-                raise SyncError("Spotify returned an empty intermediate page")
-        if len(uris) != page["total"] or self.snapshot() != snapshot:
-            raise SyncError("Spotify playlist changed during pagination")
-        return snapshot, uris
+        for attempt in range(READ_RETRIES + 1):
+            snapshot = self.snapshot()
+            uris = []
+            while True:
+                page = self.api("GET", self.path + "/items", params={"limit": 50, "offset": len(uris)})
+                uris.extend((row.get("item") or {}).get("uri") for row in page["items"])
+                if not page["next"]:
+                    if len(uris) != page["total"]:
+                        reason = f"read {len(uris)} entries; Spotify reported {page['total']}"
+                    elif self.snapshot() != snapshot:
+                        reason = "snapshot changed"
+                    else:
+                        if attempt:
+                            LOG.info("Spotify playlist pagination recovered after %s retries", attempt)
+                        return snapshot, uris
+                    break
+                if not page["items"]:
+                    reason = "empty intermediate page"
+                    break
+            if attempt < READ_RETRIES:
+                LOG.warning("Spotify playlist pagination inconsistent (%s); restarting from page one", reason)
+                sleep(attempt + 1)
+        raise SyncError(f"Spotify playlist pagination remained inconsistent ({reason})")
 
     def append(self, uris):
         append_playlist_items(self.api, self.playlist, uris)
@@ -281,10 +299,11 @@ def sync(drive, destination, *, overrides=None, tidal=False):
             else:
                 uri = destination.search(artist, title, remix)
         except (SyncError, ValueError, KeyError, TypeError) as error:
-            if tidal:
+            if tidal or (isinstance(error, HttpError) and error.status in RETRYABLE_READ_STATUSES):
                 flush()
+                provider = "TIDAL" if tidal else "Spotify"
                 reason = str(error) if isinstance(error, SyncError) else "invalid response"
-                raise SyncError(f"TIDAL search failed ({reason}). The unhandled play will be retried.") from None
+                raise SyncError(f"{provider} search failed ({reason}). The unhandled play will be retried.") from None
             handled = position
             counts["search_failed"] += 1
             LOG.warning("Search failed (%s)", str(error) if isinstance(error, SyncError) else "invalid response")
