@@ -51,22 +51,12 @@ RECORDING_QUALIFIER = re.compile(
     r"\b(?:rework|reprise|alternate|extended|session|rerecord(?:ed)?|sped|slowed|"
     r"mono|stereo|orchestral|medley|cover|bonus|single|radio|short)\b", re.I,
 )
+ALTERNATE_ALBUM = re.compile(
+    r"\b(?:live (?:at|from|in)|remixes|sped up|slowed down)\b", re.I,
+)
 RECOVERY_WORDS = {
     "one": "1", "two": "2", "ii": "2", "three": "3", "u": "you",
 }
-ARTIST_ALIASES = {
-    "jj grey and mofro": "jj grey mofro",
-    "kool mo dee": "kool moe dee",
-    "cee lo green": "ceelo green",
-    "black eyed peas": "the black eyed peas",
-    "ke ha": "kesha",
-    "keb mo": "kebmo",
-    "ms lauryn hill": "lauryn hill",
-    "ol db": "ol dirty bastard",
-    "t mills": "travis mills",
-}
-
-
 def tolerant_key(text):
     folded = unicodedata.normalize("NFKD", text.casefold().replace("®", "").replace("™", ""))
     folded = "".join(char for char in folded
@@ -78,7 +68,7 @@ def artist_key(name):
     key = tolerant_key(name)
     if re.fullmatch(r"(?:[a-z] ){2,}[a-z]", key):
         key = key.replace(" ", "")
-    return ARTIST_ALIASES.get(key, key)
+    return key
 
 
 def recovery_title_key(title):
@@ -127,6 +117,11 @@ def is_clean_counterpart(clean, explicit):
 
 
 def choose_recording(matches, duration_ms=None):
+    studio = {
+        key: track for key, track in matches.items()
+        if not ALTERNATE_ALBUM.search(track.get("album", {}).get("name", ""))
+    }
+    matches = studio or matches
     if len(matches) == 1:
         return next(iter(matches.values()))["uri"]
     if len(matches) == 2:
@@ -188,7 +183,7 @@ def recover_parenthetical(search, query_for, artist, names, candidates, duration
     return choose_recording(album_matches or subtitle_matches, duration_ms)
 
 
-def recover_track(search, query_for, artist, names, candidates, duration_ms, catalog_aliases):
+def recover_track(search, query_for, artist, names, candidates, duration_ms):
     lead, *inline_guests = INLINE_FEATURED.split(artist, maxsplit=1)
     expected = {}
     expected_edit = {}
@@ -232,11 +227,6 @@ def recover_track(search, query_for, artist, names, candidates, duration_ms, cat
         elif guests or inline_guests:
             core = QUERY_SUFFIX.sub("", clean).strip() or clean
             queries.append(" ".join((first_artist, *inline_guests, *guests, core)))
-        catalog_alias = catalog_aliases.get(artist_key(lead))
-        if catalog_alias:
-            catalog_artist, _ = catalog_alias
-            queries.append(f"{catalog_artist} {clean}")
-
     for query in dict.fromkeys(queries):
         for track in search(query):
             candidates[track["uri"]] = track
@@ -265,11 +255,6 @@ def recover_track(search, query_for, artist, names, candidates, duration_ms, cat
         if not sources:
             continue
         credits = {artist_key(entry["name"]) for entry in track["artists"]}
-        artist_ids = {entry.get("id") for entry in track["artists"]}
-        credits.update(
-            alias for alias, (_, artist_id) in catalog_aliases.items()
-            if artist_id in artist_ids
-        )
         if not has_recovery_credit(lead, credits):
             continue
         full_title = tolerant_key(title_key(clean))
@@ -301,16 +286,47 @@ def recover_track(search, query_for, artist, names, candidates, duration_ms, cat
     return recover_parenthetical(search, query_for, artist, names, candidates, duration_ms)
 
 
+def recording_title_parts(title):
+    clean, guests = title_and_credits(title)
+    qualifiers = []
+    while suffix := QUERY_SUFFIX.search(clean):
+        if not (COVER_VERSION.search(suffix[0]) or RECORDING_QUALIFIER.search(suffix[0])):
+            break
+        qualifiers.append(tolerant_key(suffix[0]))
+        clean = clean[:suffix.start()].strip()
+    return equivalent_title_key(clean), qualifiers, guests
+
+
+def rank_base_matches(candidates, artist, title, duration_ms):
+    lead, *inline_guests = INLINE_FEATURED.split(artist, maxsplit=1)
+    base, qualifiers, guests = recording_title_parts(title)
+    requested_guests = [*inline_guests, *guests]
+    content = CONTENT_LABEL.search(title)
+    ranked = []
+    for track in candidates:
+        candidate_base, versions, title_guests = recording_title_parts(track["name"])
+        if not track["artists"] or candidate_base != base:
+            continue
+        if not has_recovery_credit(lead, {artist_key(track["artists"][0]["name"])}):
+            continue
+        credits = {artist_key(name) for name in title_guests}
+        credits.update(artist_key(entry["name"]) for entry in track["artists"][1:])
+        missing_guests = sum(not has_recovery_credit(guest, credits) for guest in requested_guests)
+        content_mismatch = bool(content) and track.get("explicit") is not content[1].casefold().startswith("explicit")
+        duration = track.get("duration_ms")
+        distance = abs(duration - duration_ms) if duration and duration_ms else float("inf")
+        ranked.append(((missing_guests, versions != qualifiers, content_mismatch, distance), track["uri"]))
+    return min(ranked, key=lambda item: item[0])[1] if ranked else None
+
+
 def match_track(
     fetch, query_for, artist, title, remix, *, duration_ms=None,
-    catalog_aliases=None, preferred_recording=None,
 ):
     """Return the best playable candidate ID using provider-supplied catalog search.
 
     Candidates contain uri (the provider ID), name, and artists. Optional
     fields include duration_ms, explicit, album.name, and external_ids.isrc.
     """
-    catalog_aliases = catalog_aliases or {}
     # VirtualDJ can put the same version in both title and remix fields.
     if remix:
         base = re.sub(
@@ -343,7 +359,6 @@ def match_track(
         if query not in search_results:
             search_results[query] = [
                 item for item in fetch(query)
-                if requested_explicit is None or item.get("explicit") is requested_explicit
             ]
         return search_results[query]
 
@@ -359,6 +374,8 @@ def match_track(
         exact_matches = {}
         for item in items:
             candidates[item["uri"]] = item
+            if requested_explicit is not None and item.get("explicit") is not requested_explicit:
+                continue
             artists = {normalized(entry["name"]) for entry in item["artists"]}
             artist_keys = {artist_key(entry["name"]) for entry in item["artists"]}
             if not all(has_recovery_credit(guest, artist_keys) for guest in featured):
@@ -377,14 +394,15 @@ def match_track(
                 alias_matches.setdefault(recording, item)
             if allow_lead_match and lead_credit in artists:
                 lead_matches.setdefault(recording, item)
-        if preferred_recording and preferred_recording in exact_matches:
-            return exact_matches[preferred_recording]["uri"]
         if exact_matches:
             uri = choose_recording(exact_matches, duration_ms)
-            return prefer_clean(candidates[uri], items)
+            return prefer_clean(candidates[uri], items) if requested_explicit is None else uri
         if fallback and index >= exact_query_count - 1:
             uri = choose_recording(fallback, duration_ms)
-            return prefer_clean(candidates[uri], candidates.values())
+            return prefer_clean(candidates[uri], candidates.values()) if requested_explicit is None else uri
     if alias_matches or lead_matches:
         return choose_recording(alias_matches or lead_matches, duration_ms)
-    return recover_track(search, query_for, artist, names, candidates, duration_ms, catalog_aliases)
+    recovered = recover_track(search, query_for, artist, names, candidates, duration_ms)
+    if recovered is not None:
+        return recovered
+    return rank_base_matches(candidates.values(), artist, names[0], duration_ms)

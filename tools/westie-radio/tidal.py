@@ -4,22 +4,13 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 from shared.catalog_matching import match_track
-from shared.track_matching import normalized, title_and_credits, title_key
+from shared.track_matching import normalized
 from shared.track_overrides import SpreadsheetTrackOverrides
 
 
 API_ROOT = "https://openapi.tidal.com/v2"
 MAX_SEARCH_REQUESTS = 4
 DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
-ALTERNATE_RELEASE = re.compile(
-    r"^(?:live (?:at|from|in) |the .+ remixes?\b)|"
-    r"\b(?:live (?:at|from|in)|remixes|sped up|slowed down)\b", re.I
-)
-EXPLICIT_VERSION = re.compile(
-    r"\b(?:live|mix|remix|edit|acoustic|version|slowed|sped up)\b", re.I
-)
-# TIDAL also has a later single with this exact title and no version label.
-VERIFIED_ORIGINALS = {("earth, wind & fire", "september"): "USSM17800845"}
 
 
 TIDAL_TRACK_URL = re.compile(
@@ -39,6 +30,9 @@ class TidalTrackOverrides(SpreadsheetTrackOverrides):
 
 
 def with_version(title, version):
+    version = re.sub(r"\s*\((?:clean|explicit)\)$", "", version, flags=re.I).strip()
+    if normalized(version) in {"album version", "clean", "explicit"}:
+        return title
     if version and not any(
         normalized(title).endswith(normalized(suffix))
         for suffix in (f" ({version})", f" [{version}]", f" - {version}")
@@ -72,9 +66,6 @@ class Tidal:
         return self.request(method, API_ROOT + path, **options)
 
     def search(self, artist, title, remix, *, duration_ms=None):
-        source_title, guests = title_and_credits(title)
-        unqualified = not remix and not EXPLICIT_VERSION.search(source_title)
-        preferred = VERIFIED_ORIGINALS.get((normalized(artist), title_key(source_title))) if unqualified and not guests else None
         requests = 0
 
         def fetch(query):
@@ -82,14 +73,14 @@ class Tidal:
             if requests >= MAX_SEARCH_REQUESTS:
                 return []
             requests += 1
-            return self.search_candidates(query, unqualified=unqualified)
+            return self.search_candidates(query)
 
         return match_track(
             fetch, track_query, artist, title, remix,
-            duration_ms=duration_ms, preferred_recording=preferred,
+            duration_ms=duration_ms,
         )
 
-    def search_candidates(self, query, *, unqualified):
+    def search_candidates(self, query):
         response = self.api("GET", "/searchResults", operation="catalog search", params={
             "filter[query]": query,
             "countryCode": self.country,
@@ -116,8 +107,6 @@ class Tidal:
                     for album in track["relationships"].get("albums", {}).get("data", [])
                     if album["id"] in albums
                 ]
-                if unqualified and album_names and all(ALTERNATE_RELEASE.search(name) for name in album_names):
-                    continue
                 names = [
                     artists[credit["id"]] for credit in track["relationships"]["artists"]["data"]
                     if credit["id"] in artists
