@@ -47,9 +47,10 @@ class RequestTests(TestCase):
                 self.assertEqual(session.request.call_count, 1)
         sleep.assert_not_called()
 
-    def test_drive_http_errors_identify_the_operation(self):
+    @patch("westie_radio.sleep")
+    def test_drive_http_errors_identify_the_operation(self, sleep):
         session = Mock()
-        session.request.return_value = Mock(status_code=500)
+        session.request.return_value = Mock(status_code=500, headers={})
         drive = Drive(session, session, "history-folder", "checkpoint-file")
         for operation, label in (
             (drive.histories, "history listing GET"),
@@ -60,6 +61,33 @@ class RequestTests(TestCase):
             with self.subTest(label=label):
                 with self.assertRaisesRegex(HttpError, f"Drive {label} returned HTTP 500"):
                     operation()
+
+
+    @patch("westie_radio.sleep")
+    def test_spotify_and_drive_reads_recover_in_the_same_run(self, sleep):
+        for service, status, headers, delay in (
+            ("Spotify", 429, {"Retry-After": "4"}, 4),
+            ("Drive checkpoint read", 500, {}, 2),
+        ):
+            with self.subTest(service=service), self.assertLogs("westie_radio") as logs:
+                session = Mock()
+                success = Mock(status_code=200)
+                session.request.side_effect = [Mock(status_code=status, headers=headers), success]
+                self.assertIs(request(session, service, "GET", "https://example.invalid"), success)
+                sleep.assert_called_with(delay)
+                self.assertIn("recovered", logs.output[-1])
+
+    @patch("westie_radio.sleep")
+    def test_spotify_playlist_read_restarts_at_zero_after_snapshot_change(self, sleep):
+        spotify = Spotify(Mock(), "playlist")
+        spotify.snapshot = Mock(side_effect=["old", "new", "new", "new"])
+        spotify.api = Mock(side_effect=[
+            {"items": [{"item": {"uri": "stale"}}], "next": None, "total": 1},
+            {"items": [{"item": {"uri": "current"}}], "next": None, "total": 1},
+        ])
+        self.assertEqual(spotify.items(), ("new", ["current"]))
+        self.assertEqual([call.kwargs["params"]["offset"] for call in spotify.api.call_args_list], [0, 0])
+        sleep.assert_called_once_with(1)
 
 
 class History:
