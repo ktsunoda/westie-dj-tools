@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from datetime import datetime
 from functools import partial
-from time import sleep
+from time import monotonic, sleep
 
 from shared.google_drive import download_text, iter_folder_files
 from shared.http_headers import retry_after_for_log
@@ -45,10 +45,14 @@ def request(session, service, method, url, *, timeout=30, operation=None, **kwar
     # Keep request URLs, response bodies and credentials out of errors and logs.
     label = f"{service} {operation}" if operation else service
     send = partial(session.request, method, url, timeout=timeout, **kwargs)
+    started = monotonic()
     try:
         response = request_with_read_retries(send, method, label=label, logger=LOG)
-    except Exception:
-        raise SyncError(f"{label} {method} request failed") from None
+    except Exception as error:
+        elapsed = monotonic() - started
+        raise SyncError(
+            f"{label} {method} request failed after {elapsed:.2f}s ({type(error).__name__})"
+        ) from None
     if service == "Spotify token" and is_invalid_grant(response):
         raise SyncError(
             "Spotify authorization expired or was revoked. "

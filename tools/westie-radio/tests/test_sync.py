@@ -10,6 +10,18 @@ PLAY = "#EXTVDJ:<artist>SOFI TUKKER & Silva</artist><title>Café (Radio Edit)</t
 
 
 class RequestTests(TestCase):
+    @patch("westie_radio.monotonic", side_effect=[10, 40.25])
+    def test_transport_failures_report_type_and_time_without_request_details(self, clock):
+        session = Mock()
+        session.request.side_effect = TimeoutError("private token or URL")
+        with self.assertRaisesRegex(
+            SyncError, r"Spotify token POST request failed after 30\.25s \(TimeoutError\)"
+        ) as failure:
+            request(session, "Spotify token", "POST", "https://example.invalid")
+        self.assertNotIn("private token or URL", str(failure.exception))
+        self.assertTrue(failure.exception.__suppress_context__)
+
+
     def test_rate_limit_reports_safe_retry_after_for_spotify_and_tidal(self):
         for service in ("Spotify", "TIDAL"):
             for headers, delay in (
