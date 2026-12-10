@@ -41,6 +41,25 @@ class HttpError(SyncError):
         self.status = status
 
 
+def request_error_types(error):
+    # Requests and urllib3 can wrap failures in exception arguments or reason.
+    pending = [error]
+    seen = set()
+    details = []
+    while pending and len(seen) < 8:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        detail = type(current).__name__
+        if isinstance(current, OSError) and type(current.errno) is int:
+            detail += f"[errno={current.errno}]"
+        details.append(detail)
+        nested = (current.__cause__ or current.__context__, getattr(current, "reason", None), *current.args)
+        pending.extend(item for item in nested if isinstance(item, BaseException))
+    return " -> ".join(details)
+
+
 def request(session, service, method, url, *, timeout=30, operation=None, **kwargs):
     # Keep request URLs, response bodies and credentials out of errors and logs.
     label = f"{service} {operation}" if operation else service
@@ -51,7 +70,7 @@ def request(session, service, method, url, *, timeout=30, operation=None, **kwar
     except Exception as error:
         elapsed = monotonic() - started
         raise SyncError(
-            f"{label} {method} request failed after {elapsed:.2f}s ({type(error).__name__})"
+            f"{label} {method} request failed after {elapsed:.2f}s ({request_error_types(error)})"
         ) from None
     if service == "Spotify token" and is_invalid_grant(response):
         raise SyncError(
