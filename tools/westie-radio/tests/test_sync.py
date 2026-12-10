@@ -1,3 +1,4 @@
+import errno
 from copy import deepcopy
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -21,6 +22,21 @@ class RequestTests(TestCase):
         self.assertNotIn("private token or URL", str(failure.exception))
         self.assertTrue(failure.exception.__suppress_context__)
 
+
+    def test_transport_failure_reports_nested_types_and_errno_without_messages(self):
+        class TransportError(Exception):
+            pass
+
+        network_error = OSError(errno.ECONNRESET, "private hostname")
+        wrapped = TransportError("private URL")
+        wrapped.reason = network_error
+        session = Mock()
+        session.request.side_effect = ConnectionError(wrapped, "private response")
+        with self.assertRaisesRegex(
+            SyncError, rf"ConnectionError -> TransportError -> ConnectionResetError\[errno={errno.ECONNRESET}\]"
+        ) as failure:
+            request(session, "Spotify token", "POST", "https://example.invalid")
+        self.assertNotIn("private", str(failure.exception))
 
     def test_rate_limit_reports_safe_retry_after_for_spotify_and_tidal(self):
         for service in ("Spotify", "TIDAL"):
