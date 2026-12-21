@@ -315,7 +315,12 @@ def rank_base_matches(candidates, artist, title, duration_ms):
         content_mismatch = bool(content) and track.get("explicit") is not content[1].casefold().startswith("explicit")
         duration = track.get("duration_ms")
         distance = abs(duration - duration_ms) if duration and duration_ms else float("inf")
-        ranked.append(((missing_guests, versions != qualifiers, content_mismatch, distance), track["uri"]))
+        version_mismatch = versions != qualifiers and not (
+            len(versions) == len(qualifiers)
+            and all(actual.startswith(expected + " ") or actual == expected
+                    for actual, expected in zip(versions, qualifiers))
+        )
+        ranked.append(((missing_guests, version_mismatch, content_mismatch, distance), track["uri"]))
     return min(ranked, key=lambda item: item[0])[1] if ranked else None
 
 
