@@ -23,10 +23,11 @@ from shared.google_sheets import batch_update_raw_values
 WORKBOOK_NAME = "SwingStation Sync"
 TAB_NAME = "Spotify Playlists"
 TAB = f"'{TAB_NAME}'"
-HEADERS = ["Spotify Playlist ID", "Name", "Spotify URL", "Visibility", "Status", "Reason"]
+LEGACY_HEADERS = ["Spotify Playlist ID", "Name", "Spotify URL", "Visibility", "Status", "Reason"]
+HEADERS = [*LEGACY_HEADERS[:3], "Last synced snapshot ID", *LEGACY_HEADERS[3:]]
 PAUSED, APPROVED, DONE, WARNING, ERROR, IGNORED = "⏸️", "▶️", "✅", "⚠️", "❌", "🚫"
 BACKLOG = "🤔"
-COLUMN_WIDTHS = (205, 285, 105, 80, 72, 420)
+COLUMN_WIDTHS = (205, 285, 105, 180, 80, 72, 420)
 VIEWS = (
     ("Needs Action", (PAUSED, WARNING, ERROR), "Nothing needs action"),
     ("Pending", (APPROVED, WARNING), "Nothing is pending"),
@@ -112,10 +113,28 @@ def list_owned_playlists(session, client_id, refresh_token):
             if item and item["owner"]["id"] == account:
                 visibility = {True: "Public", False: "Private"}.get(item["public"], "Unknown")
                 playlists[item["id"]] = [
-                    item["name"], item["external_urls"]["spotify"], visibility
+                    item["name"], item["external_urls"]["spotify"], visibility, item.get("snapshot_id") or ""
                 ]
         url = page["next"]
     return playlists
+
+
+def filter_view_formula(statuses):
+    conditions = ",".join(f'INDEX($F:$F,ROW())="{status}"' for status in statuses)
+    return f"=OR({conditions})" if len(statuses) > 1 else f"={conditions}"
+
+
+def view_formula(statuses, empty_message):
+    condition = "+".join(f'({TAB}!F:F="{status}")' for status in statuses)
+    return f'=IFNA(FILTER({TAB}!A:G,{condition}),"{empty_message}")'
+
+
+def hide_snapshot_column(sheet_id):
+    return {"updateDimensionProperties": {
+        "range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": 3, "endIndex": 4},
+        "properties": {"hiddenByUser": True},
+        "fields": "hiddenByUser",
+    }}
 
 
 def workbook_setup_requests(sheet_id):
@@ -135,8 +154,7 @@ def workbook_setup_requests(sheet_id):
     for name, statuses, _ in VIEWS:
         if name not in {"Needs Action", "Backlog"}:
             continue
-        conditions = ",".join(f'INDEX($E:$E,ROW())="{status}"' for status in statuses)
-        formula = f"=OR({conditions})" if len(statuses) > 1 else f"={conditions}"
+        formula = filter_view_formula(statuses)
         requests.append({"addFilterView": {"filter": {
             "title": name,
             "range": {"sheetId": sheet_id, "startRowIndex": 0, "startColumnIndex": 0,
@@ -156,8 +174,7 @@ def workbook_setup_requests(sheet_id):
         requests.append({"addSheet": {"properties": {
             "sheetId": view_id, "title": name, "gridProperties": {"frozenRowCount": 1},
         }}})
-        condition = "+".join(f'({TAB}!E:E="{status}")' for status in statuses)
-        formula = f'=IFNA(FILTER({TAB}!A:F,{condition}),"{empty_message}")'
+        formula = view_formula(statuses, empty_message)
         tabs.append((view_id, formula))
 
     for tab_id, formula in tabs:
@@ -187,8 +204,9 @@ def workbook_setup_requests(sheet_id):
                 "properties": {"pixelSize": width},
                 "fields": "pixelSize",
             }})
+        requests.append(hide_snapshot_column(tab_id))
         status_range = {
-            "sheetId": tab_id, "startRowIndex": 1, "startColumnIndex": 4, "endColumnIndex": 5,
+            "sheetId": tab_id, "startRowIndex": 1, "startColumnIndex": 5, "endColumnIndex": 6,
         }
         requests.append({"repeatCell": {
             "range": status_range,
@@ -249,8 +267,65 @@ class PlaylistSheet:
         )
         checked_json(response, "Initialize SwingStation Sync workbook")
 
+    def migrate_snapshot_column(self):
+        response = self.session.get(
+            self.url, params={"fields": "sheets(properties(sheetId,title),filterViews)"},
+            timeout=TIMEOUT,
+        )
+        sheets = checked_json(response, "Inspect workbook for snapshot migration")["sheets"]
+        views = {name: (statuses, message) for name, statuses, message in VIEWS}
+        requests = []
+        for sheet in sheets:
+            properties = sheet["properties"]
+            name, sheet_id = properties["title"], properties["sheetId"]
+            if name != TAB_NAME and name not in views:
+                continue
+            requests.extend([
+                {"insertDimension": {
+                    "range": {"sheetId": sheet_id, "dimension": "COLUMNS",
+                              "startIndex": 3, "endIndex": 4},
+                    "inheritFromBefore": True,
+                }},
+                {"updateCells": {
+                    "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 3},
+                    "rows": [{"values": [{"userEnteredValue": {"stringValue": HEADERS[3]}}]}],
+                    "fields": "userEnteredValue",
+                }},
+                hide_snapshot_column(sheet_id),
+            ])
+            if name in views:
+                requests.append({"updateCells": {
+                    "start": {"sheetId": sheet_id, "rowIndex": 1, "columnIndex": 0},
+                    "rows": [{"values": [{"userEnteredValue": {
+                        "formulaValue": view_formula(*views[name]),
+                    }}]}],
+                    "fields": "userEnteredValue",
+                }})
+            else:
+                for view in sheet.get("filterViews", []):
+                    if view.get("title") not in {"Needs Action", "Backlog"}:
+                        continue
+                    statuses, _ = views[view["title"]]
+                    requests.append({"updateFilterView": {
+                        "filter": {
+                            "filterViewId": view["filterViewId"],
+                            "filterSpecs": [{
+                                "columnIndex": 5,
+                                "filterCriteria": {"condition": {
+                                    "type": "CUSTOM_FORMULA",
+                                    "values": [{"userEnteredValue": filter_view_formula(statuses)}],
+                                }},
+                            }],
+                        },
+                        "fields": "filterSpecs",
+                    }})
+        response = self.session.post(
+            f"{self.url}:batchUpdate", json={"requests": requests}, timeout=TIMEOUT,
+        )
+        checked_json(response, "Migrate SwingStation Sync snapshot column")
+
     def read(self, *, initialize=False):
-        response = self.session.get(f"{self.url}/values/{quote(TAB + '!A:F', safe='')}", timeout=TIMEOUT)
+        response = self.session.get(f"{self.url}/values/{quote(TAB + '!A:G', safe='')}", timeout=TIMEOUT)
         if initialize and response.status_code == 400:
             self.initialize_empty_workbook()
             return True, {}
@@ -258,6 +333,9 @@ class PlaylistSheet:
         if initialize and not rows:
             self.initialize_empty_workbook()
             return True, {}
+        if initialize and rows and rows[0] == LEGACY_HEADERS:
+            self.migrate_snapshot_column()
+            return self.read()
         if rows and rows[0] != HEADERS:
             raise RuntimeError("Spotify Playlists headers do not match the expected columns")
         by_id = {}
@@ -350,14 +428,19 @@ def refresh_inventory(sheet, playlists, get_auto_approval_events=None):
     updates = []
     additions = []
     for playlist_id, metadata in playlists.items():
+        title, url, visibility, snapshot = metadata
         if playlist_id in existing:
             number, row = existing[playlist_id]
-            if row[1:4] != metadata:
-                updates.append({"range": f"{TAB}!B{number}:D{number}", "values": [metadata]})
+            if row[1:3] != [title, url]:
+                updates.append({"range": f"{TAB}!B{number}:C{number}", "values": [[title, url]]})
+            if row[4] != visibility:
+                updates.append({"range": f"{TAB}!E{number}", "values": [[visibility]]})
+            # Existing published playlists are assumed current on their first observation.
+            if row[5] == DONE and not row[3] and visibility == "Public" and snapshot:
+                updates.append({"range": f"{TAB}!D{number}", "values": [[snapshot]]})
             continue
-        title, _, visibility = metadata
         status, reason = initial_status(title, visibility, get_auto_approval_events)
-        additions.append([playlist_id, *metadata, status, reason])
+        additions.append([playlist_id, title, url, "", visibility, status, reason])
     sheet.write(updates)
     sheet.insert_at_top(additions)
     logging.info("Refreshed %d owned Spotify playlists, including %d new rows", len(playlists), len(additions))
@@ -372,26 +455,62 @@ def event_index(session):
     return by_name
 
 
-def publish(session, api_key, event, played, playlist_url, start_time=None):
+def publish(session, api_key, event, played, playlist_url, start_time=None, *, replace=False):
     if event["type"] not in {"local event", "convention"}:
         return ERROR, "Unsupported SwingStation event type"
-    if event["type"] == "convention" and start_time is None:
+    if (event["type"] == "convention" or replace) and start_time is None:
         return ERROR, "Add a start time to the playlist title, e.g. (23:00)"
     payload = {"spotify_url": playlist_url, "event_id": event["id"], "date": played.isoformat()}
     if start_time is not None:
         payload["start_time"] = start_time
+    if replace:
+        payload["replace"] = True
+        try:
+            preview = session.post(
+                f"{SWINGSTATION}/sets?dry_run=true",
+                headers={"Authorization": f"Bearer {api_key}"}, json=payload, timeout=120,
+            )
+        except (requests.Timeout, requests.ConnectionError):
+            return WARNING, "Replacement preview unavailable. Will retry automatically."
+        if preview.status_code == 429 or preview.status_code >= 500:
+            return None
+        if not preview.ok:
+            return ERROR, f"SwingStation replacement preview failed (HTTP {preview.status_code})"
+        try:
+            plan = preview.json()
+            sets = plan["sets"]
+            if not isinstance(sets, list) or any(not isinstance(item, dict) for item in sets):
+                raise ValueError("Invalid replacement sets")
+        except (ValueError, KeyError, TypeError):
+            return ERROR, "Invalid SwingStation replacement preview"
+        if (len(sets) != 1 or sets[0].get("action") != "replaced"
+                or not sets[0].get("id") or plan.get("removed")):
+            return ERROR, "SwingStation could not match an existing set for replacement"
+        expected_id = sets[0]["id"]
     try:
         response = session.post(
             f"{SWINGSTATION}/sets",
             headers={"Authorization": f"Bearer {api_key}"},
             json=payload,
-            timeout=TIMEOUT,
+            timeout=120 if replace else TIMEOUT,
         )
     except requests.Timeout:
         return WARNING, "Upload timed out. SwingStation may have received it. Will retry automatically."
     except requests.ConnectionError as exc:
         logging.warning("SwingStation upload deferred for %s (%s)", playlist_url, type(exc).__name__)
         return None
+    if response.status_code in {200, 201} and replace:
+        try:
+            result = response.json()
+            sets = result["sets"]
+            if (isinstance(sets, list) and len(sets) == 1 and isinstance(sets[0], dict)
+                    and sets[0].get("id") == expected_id and sets[0].get("action") == "replaced"
+                    and not result.get("removed")):
+                logging.info("SwingStation replaced existing set for %s", playlist_url)
+                return DONE, ""
+        except (ValueError, KeyError, TypeError):
+            pass
+        return ERROR, "SwingStation replacement did not confirm the existing set"
     if response.status_code == 201:
         logging.info("SwingStation published a new set for %s", playlist_url)
         return DONE, ""
@@ -403,7 +522,7 @@ def publish(session, api_key, event, played, playlist_url, start_time=None):
     except ValueError:
         error = {}
     code = error.get("code", "")
-    if response.status_code == 409 and code == "already_uploaded":
+    if not replace and response.status_code == 409 and code == "already_uploaded":
         logging.info("SwingStation reported already_uploaded for %s", playlist_url)
         return DONE, ""
     if code == "event_not_found":
@@ -418,14 +537,23 @@ def publish(session, api_key, event, played, playlist_url, start_time=None):
 def process_queue(sheet, session, api_key, playlists, get_events):
     _, rows = sheet.read()
     for playlist_id, (number, row) in rows.items():
-        status = row[4]
-        if status not in {APPROVED, WARNING}:
-            continue
+        status = row[5]
         metadata = playlists.get(playlist_id)
+        previous_snapshot = row[3]
+        snapshot = metadata[3] if metadata else ""
+        replacing = bool(previous_snapshot)
+        changed = bool(snapshot and snapshot != previous_snapshot)
+        if status == DONE:
+            if not (replacing and changed and metadata[2] == "Public"):
+                continue
+        elif status not in {APPROVED, WARNING}:
+            continue
         if metadata is None:
             outcome = ERROR, "Playlist is no longer in the owned Spotify inventory"
         elif metadata[2] != "Public":
             outcome = ERROR, "Make the playlist public before publishing"
+        elif replacing and not snapshot:
+            outcome = WARNING, "Spotify playlist snapshot unavailable. Will retry automatically."
         else:
             try:
                 played, event_name, start_time = parse_title(metadata[0])
@@ -438,7 +566,7 @@ def process_queue(sheet, session, api_key, playlists, get_events):
                 elif len(matches) > 1:
                     outcome = ERROR, f"Multiple SwingStation events match: {event_name}"
                 else:
-                    outcome = publish(session, api_key, matches[0], played, metadata[1], start_time)
+                    outcome = publish(session, api_key, matches[0], played, metadata[1], start_time, replace=replacing)
                     if outcome is None:
                         logging.warning("Deferred playlist %r (Spotify ID %s)", metadata[0], playlist_id)
                         return
@@ -448,8 +576,13 @@ def process_queue(sheet, session, api_key, playlists, get_events):
             logging.info("Playlist %r (Spotify ID %s) will retry: %s", title, playlist_id, new_reason)
         elif new_status == ERROR:
             logging.info("Playlist %r (Spotify ID %s) needs action: %s", title, playlist_id, new_reason)
-        if list(outcome) != row[4:6]:
-            sheet.write([{"range": f"{TAB}!E{number}:F{number}", "values": [list(outcome)]}])
+        updates = []
+        if new_status == DONE and snapshot and snapshot != previous_snapshot:
+            updates.append({"range": f"{TAB}!D{number}", "values": [[snapshot]]})
+        if list(outcome) != row[5:7]:
+            updates.append({"range": f"{TAB}!F{number}:G{number}", "values": [list(outcome)]})
+        if updates:
+            sheet.write(updates)
             if new_status == DONE:
                 logging.info("Marked playlist %r (Spotify ID %s) done", title, playlist_id)
 
