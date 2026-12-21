@@ -116,6 +116,17 @@ class TidalTests(TestCase):
         }
         self.assertEqual(Tidal(request, "playlist", "US").search("Artist", "Song", ""), "second")
 
+    def test_tidal_override_accepts_universal_share_links(self):
+        overrides = TidalTrackOverrides(Mock(), "book")
+        for url in (
+            "https://tidal.com/track/5119959",
+            "https://tidal.com/track/5119959/u",
+            "https://tidal.com/browse/track/5119959/u/?foo=bar",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(overrides.parse_track_url(url), "5119959")
+        self.assertIsNone(overrides.parse_track_url("https://tidal.com/track/5119959/other"))
+
     def test_tidal_override_reads_separate_workbook_after_catalog_miss(self):
         session = Mock()
         session.get.return_value.json.return_value = {"sheets": [{

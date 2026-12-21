@@ -15,7 +15,7 @@ DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
 
 
 TIDAL_TRACK_URL = re.compile(
-    r"https://(?:www\.|listen\.)?tidal\.com/(?:browse/)?track/([0-9]+)(?:[?#].*)?"
+    r"https://(?:www\.|listen\.)?tidal\.com/(?:browse/)?track/([0-9]+)(?:/u)?/?(?:[?#].*)?"
 )
 
 
