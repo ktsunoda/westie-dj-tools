@@ -22,6 +22,8 @@ Use a UTF-8 VirtualDJ `.m3u` export with `#EXTVDJ` metadata. Put it directly in 
 
 Use `[DH; AP]` for History and both playlists. Use either `AP` or the individual playlist tags in a tag group.
 
+VirtualDJ history dates roll over at 08:00 local time. If the first track's recorded local start time is earlier than 08:00, the processor uses the calendar day after the filename date for the History rows, year tab and playlist names. If the time is absent or invalid, it uses the filename date. The filename date and part number continue to determine processing order.
+
 The processor handles older dates first and sorts parts of the same event and date numerically. Tag all parts before a run if their relative order matters. A failed History import pauses later History imports in the same run. A file marked `DH ❌` or `DH ⚠️` holds that place in the queue on later runs. Deferred files keep their pending `DH` tags, and Spotify exports on later files can still run. Watch for the queue warning in the logs. The warning alone does not fail subsequent runs.
 
 The file name shows each workflow's outcome:

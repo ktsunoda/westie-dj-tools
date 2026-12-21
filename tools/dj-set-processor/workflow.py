@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
-from dataclasses import dataclass, field
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import date, time, timedelta
 
 from google_outputs import HistoryOutputError, error_kind
 from playlist_output import ReauthorizationRequired
@@ -22,6 +22,7 @@ PLAYLIST_PROVIDERS = {"SP": "Spotify", "TP": "TIDAL"}
 AUTH_BLOCKED = {f"{code} ⛔️": code for code in PLAYLIST_PROVIDERS}
 HISTORY_STOP_TAGS = {"DH ❌", "DH ⚠️"}
 VALID_TOKENS.update(AUTH_BLOCKED)
+VDJ_DAY_START = time(8)
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,16 @@ class SetFile:
     def filename(self, tokens):
         closing = ")" if self.delimiter == "(" else "]"
         return f"{self.stem} {self.delimiter}{'; '.join(tokens)}{closing}.m3u"
+
+    def with_actual_start_date(self, tracks):
+        local_time = tracks[0].get("play_time", "").strip()
+        try:
+            start = time.fromisoformat(local_time)
+        except ValueError:
+            return self
+        if start.hour < VDJ_DAY_START.hour:
+            return replace(self, played_on=self.played_on + timedelta(days=1))
+        return self
 
 
 def parse_filename(file_id, filename, statuses=None):
@@ -140,6 +151,7 @@ def run_workflows(files, download, rename, outputs, *, save_status, auth_checks=
         history_pending = not history_blocked and "DH" in outputs and "DH" in playlist.tokens
         tracks = None
         tracks_with_artist = []
+        output_playlist = playlist
         if (
             (history_pending and playlist.status("DH") is None)
             or any(
@@ -158,6 +170,10 @@ def run_workflows(files, download, rename, outputs, *, save_status, auth_checks=
                     tracks = None
                     LOGGER.error("Playlist %r contains no tracks", playlist.stem)
                 else:
+                    output_playlist = playlist.with_actual_start_date(tracks)
+                    if output_playlist.played_on != playlist.played_on:
+                        LOGGER.info("Using actual set start date %s for %r",
+                                    output_playlist.played_on, playlist.stem)
                     skipped_positions = []
                     for track in tracks:
                         if track.get("artist", "").strip():
@@ -210,7 +226,7 @@ def run_workflows(files, download, rename, outputs, *, save_status, auth_checks=
                 try:
                     # Playlist outputs use the original set start time and skip artistless tracks.
                     output_tracks = tracks_with_artist if token == "DH" else tracks
-                    outputs[token](playlist, output_tracks, before_write=before_write)
+                    outputs[token](output_playlist, output_tracks, before_write=before_write)
                 except ReauthorizationRequired:
                     LOGGER.error(
                         "%s rejected the refresh token. Reauthorize %s to resume exports.",

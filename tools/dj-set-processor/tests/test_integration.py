@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from datetime import date
 from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -231,6 +232,34 @@ class CronIntegrationTests(unittest.TestCase):
         self.assertEqual(api.files["mixed"], "2026.10.10 01 Example [TP ✅; DH ✅; SP ✅].m3u")
         self.assertEqual(self.run_cron(api, tidal=True), 0)
         self.assertEqual(len(api.tidal_playlists), 1)
+
+    def test_actual_set_start_date_used_by_all_outputs_across_year_boundary(self):
+        for play_time, expected_day in (
+            ("00:00", date(2027, 1, 1)),
+            ("07:59", date(2027, 1, 1)),
+            ("08:00", date(2026, 12, 31)),
+            ("23:59", date(2026, 12, 31)),
+            ("", date(2026, 12, 31)),
+            ("invalid", date(2026, 12, 31)),
+        ):
+            with self.subTest(play_time=play_time):
+                api = FakeAPIs({"set": "2026.12.31 02 Example [DH; AP].m3u"})
+                api.source_contents["set"] = (
+                    f"#EXTVDJ:<time>{play_time}</time><title>Custom Song</title>\ncustom.mp3\n"
+                    "#EXTVDJ:<artist>Test Artist</artist><title>First Song</title>"
+                    "<songlength>123</songlength><time>09:00</time>\ntrack.mp3\n"
+                )
+                self.assertEqual(self.run_cron(api, tidal=True), 0)
+                [requests] = api.sheet_writes
+                [write] = [r["updateCells"] for r in requests if "updateCells" in r]
+                self.assertEqual(write["rows"][0]["values"][3]["userEnteredValue"],
+                                 {"numberValue": (expected_day - date(1899, 12, 30)).days})
+                new_tabs = [r["addSheet"]["properties"]["title"] for r in requests if "addSheet" in r]
+                self.assertEqual(new_tabs, ["2027"] if expected_day.year == 2027 else [])
+                name = f"{expected_day:%Y.%m.%d} Example" + (f" ({play_time})" if play_time else "")
+                self.assertEqual(api.playlists[0]["name"], name)
+                self.assertEqual(api.tidal_playlists[0]["data"]["attributes"]["name"], name)
+                self.assertEqual(api.files["set"], "2026.12.31 02 Example [DH ✅; SP ✅; TP ✅].m3u")
 
     @patch("shared.http_retry.sleep")
     def test_tidal_export_recovers_after_catalog_rate_limit(self, sleep):
