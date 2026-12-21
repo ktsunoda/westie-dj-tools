@@ -180,6 +180,12 @@ class TidalTests(TestCase):
         album_version = candidate("album-version", "Booty Music", "Git Fresh", version="Album Version (Explicit)")
         self.assertEqual(search(album_version)("Git Fresh", "Booty Music", ""), "album-version")
 
+        live = candidate("live", "Free Fallin'", "John Mayer",
+                         version="Live at the Nokia Theatre, Los Angeles, CA - December 2007")
+        studio = candidate("studio", "Free Fallin'", "John Mayer")
+        self.assertEqual(search(live)("John Mayer", "Free Fallin' (Live)", ""), "live")
+        self.assertEqual(search(studio, live)("John Mayer", "Free Fallin' (Live)", ""), "live")
+
         plain = candidate("plain", "Song", "Artist", duration="PT3M")
         longer = candidate("longer", "Song", "Artist", duration="PT3M12.5S")
         self.assertEqual(search(plain, longer)("Artist", "Song", "", duration_ms=192500), "longer")

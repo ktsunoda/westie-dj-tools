@@ -38,7 +38,7 @@ def with_version(title, version):
         normalized(title).endswith(normalized(suffix))
         for suffix in (f" ({version})", f" [{version}]", f" - {version}")
     ):
-        return f"{title} - {version}"
+        return f"{title} [{version}]"
     return title
 
 
