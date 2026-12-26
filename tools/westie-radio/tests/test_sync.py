@@ -246,6 +246,42 @@ class SyncTests(TestCase):
         self.assertEqual(self.spotify.writes, ["remove"])
         self.assertEqual(self.spotify.uris, [str(n) for n in range(1, 201)])
 
+    def test_pending_spotify_trim_accepts_extra_copy_under_limit_without_history(self):
+        self.drive.files = []
+        self.spotify.uris = [str(n) for n in range(199)]
+        self.drive.state = {
+            "playlist": "test", "positions": {"late": 12},
+            "pending": {"kind": "trim", "after": self.spotify.uris[:196] + self.spotify.uris[197:]},
+        }
+        with self.assertLogs("westie_radio", level="WARNING") as logs:
+            sync(self.drive, self.spotify)
+        self.assertIn("expected 198, observed 199", logs.output[0])
+        self.assertEqual(self.drive.state, {"playlist": "test", "positions": {"late": 12}})
+        self.assertEqual(self.spotify.writes, [])
+
+    def test_pending_spotify_trim_still_checks_overflow(self):
+        self.drive.state = {
+            "playlist": "test", "positions": {},
+            "pending": {"kind": "trim", "after": []},
+        }
+        self.spotify.uris = [str(n) for n in range(201)]
+        with self.assertRaisesRegex(SyncError, "needs review"):
+            sync(self.drive, self.spotify)
+        self.assertIn("pending", self.drive.state)
+        self.assertEqual(self.spotify.writes, [])
+
+    def test_trim_accepts_extra_removals_immediately(self):
+        self.spotify.uris = [str(n) for n in range(200)]
+        def remove_extra(snapshot, uris):
+            self.spotify.writes.append("remove")
+            del self.spotify.uris[:2]
+            return "new"
+        self.spotify.remove = remove_extra
+        sync(self.drive, self.spotify)
+        self.assertEqual(len(self.spotify.uris), 199)
+        self.assertNotIn("pending", self.drive.state)
+        self.assertEqual(self.drive.state["positions"], {"late": 1})
+
     def test_ambiguous_append_pauses_before_another_write(self):
         self.spotify.append = Mock(side_effect=SyncError("response lost"))
         with self.assertRaises(SyncError):

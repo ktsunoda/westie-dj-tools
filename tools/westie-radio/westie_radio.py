@@ -194,14 +194,30 @@ def finish(drive, state):
     drive.save(state)
 
 
+def spotify_trim_complete(expected, current):
+    if current == expected:
+        return True
+    if len(current) > LIMIT:
+        return False
+    LOG.warning(
+        "Accepted Spotify trim within playlist limit (expected %s, observed %s)",
+        len(expected), len(current),
+    )
+    return True
+
+
 def reconcile(drive, destination, state, *, name="Spotify"):
     if "pending" not in state:
         return
     pending = state["pending"]
     occurrences, current = destination.items()
-    if current != pending["after"] or (
-        "after_occurrences" in pending and occurrences != pending["after_occurrences"]
-    ):
+    if name == "Spotify" and pending["kind"] == "trim":
+        complete = spotify_trim_complete(pending["after"], current)
+    else:
+        complete = current == pending["after"] and (
+            "after_occurrences" not in pending or occurrences == pending["after_occurrences"]
+        )
+    if not complete:
         raise SyncError(f"Pending {name} write needs review")
     finish(drive, state)
     LOG.info("Reconciled a pending %s write", name)
@@ -229,7 +245,7 @@ def trim(drive, spotify, state, counts):
         state["pending"] = {"kind": "trim", "after": expected}
         trim_snapshot = send_pending(drive, state, spotify.remove, snapshot, targets)
         snapshot, updated = spotify.items()
-        if updated != expected and (
+        if not spotify_trim_complete(expected, updated) and (
             snapshot != trim_snapshot
             or len(updated) >= len(current)
             or [uri for uri in updated if uri not in targets] != expected
