@@ -31,7 +31,7 @@ Obtain the Spotify refresh token using Spotify's [Authorization Code flow](https
 - Run `cd tools/westie-radio && PYTHONPATH=../.. python -m westie_radio check-drive` with the test configuration to check listing, downloading a matching file if present, and saving and reading back the checkpoint. This command does not contact Spotify. Run it while the sync job is idle because it rewrites the checkpoint with its current contents.
 - Run the sync twice with unchanged history. Verify that the second run adds and removes zero entries. Append a repeated play, run again, and confirm that it is added once.
 - Exercise overflow past 200 and confirm that trimming removes the URIs selected from the oldest entries. All copies of those URIs can be removed, including more recent copies.
-- Verify the checkpoint survives a redeploy. If a write is interrupted, the next run checks the observed playlist against the expected result. An inconclusive result leaves the pending operation in Drive and stops the run. Review the actual playlist and saved pending operation before resuming.
+- Verify the checkpoint survives a redeploy. If a write is interrupted, the next run checks the observed playlist against the expected result. Spotify accepts a verified playlist at or below 200 entries after a trim, logging any discrepancy. An inconclusive append or TIDAL write leaves the pending operation in Drive and stops the run. Review the actual playlist and saved pending operation before resuming.
 - Use Render's Logs and Runs pages for sync summaries and errors.
 
 ## Spotify authorization alerts
